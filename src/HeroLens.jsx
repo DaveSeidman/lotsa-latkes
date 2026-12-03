@@ -15,6 +15,7 @@ const fragmentShader = `
   uniform float cameraDistance;
   uniform float maxBlur;
   uniform float bloomStrength;
+  uniform float bloomThreshold;
   uniform float overlayBlur;
   uniform float showDepthBlur;
   uniform float focusDepth;
@@ -74,10 +75,14 @@ const fragmentShader = `
     vec3 glowWest = lensColor(vUv - vec2(bloomStep.x, 0.0));
     vec3 glowNorth = lensColor(vUv + vec2(0.0, bloomStep.y));
     vec3 glowSouth = lensColor(vUv - vec2(0.0, bloomStep.y));
-    bloom += max(glowEast - vec3(0.72), 0.0) * smoothstep(0.7, 1.0, max(max(glowEast.r, glowEast.g), glowEast.b));
-    bloom += max(glowWest - vec3(0.72), 0.0) * smoothstep(0.7, 1.0, max(max(glowWest.r, glowWest.g), glowWest.b));
-    bloom += max(glowNorth - vec3(0.72), 0.0) * smoothstep(0.7, 1.0, max(max(glowNorth.r, glowNorth.g), glowNorth.b));
-    bloom += max(glowSouth - vec3(0.72), 0.0) * smoothstep(0.7, 1.0, max(max(glowSouth.r, glowSouth.g), glowSouth.b));
+    float eastPeak = max(max(glowEast.r, glowEast.g), glowEast.b);
+    float westPeak = max(max(glowWest.r, glowWest.g), glowWest.b);
+    float northPeak = max(max(glowNorth.r, glowNorth.g), glowNorth.b);
+    float southPeak = max(max(glowSouth.r, glowSouth.g), glowSouth.b);
+    bloom += max(glowEast - vec3(bloomThreshold), 0.0) * smoothstep(bloomThreshold, 1.0, eastPeak);
+    bloom += max(glowWest - vec3(bloomThreshold), 0.0) * smoothstep(bloomThreshold, 1.0, westPeak);
+    bloom += max(glowNorth - vec3(bloomThreshold), 0.0) * smoothstep(bloomThreshold, 1.0, northPeak);
+    bloom += max(glowSouth - vec3(bloomThreshold), 0.0) * smoothstep(bloomThreshold, 1.0, southPeak);
     center += bloom * bloomStrength * 0.22;
     gl_FragColor = vec4(center, 1.0);
       #include <colorspace_fragment>
@@ -107,6 +112,7 @@ export function HeroLens({ softened, debug, settings }) {
         cameraDistance: { value: camera.position.z },
         maxBlur: { value: 0 },
         bloomStrength: { value: 0.34 },
+        bloomThreshold: { value: 0.56 },
         overlayBlur: { value: 0 },
         showDepthBlur: { value: 1 },
         focusDepth: { value: 0 },
@@ -156,6 +162,7 @@ export function HeroLens({ softened, debug, settings }) {
     const dpr = gl.getPixelRatio();
     material.uniforms.maxBlur.value = settings.blurSize * dpr;
     material.uniforms.bloomStrength.value = settings.bloomStrength;
+    material.uniforms.bloomThreshold.value = settings.bloomThreshold;
     material.uniforms.focusDepth.value = settings.focusDepth;
     material.uniforms.focusFalloff.value = settings.focusFalloff;
     material.uniforms.overlayBlur.value = softened ? settings.quizBlur * dpr : 0;

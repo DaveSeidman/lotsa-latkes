@@ -9,6 +9,7 @@ export const defaultCamera = {
   focusFalloff: 2.1,
   blurSize: 9.5,
   bloomStrength: 0.98,
+  bloomThreshold: 0.56,
   quizBlur: 4.6,
 };
 
@@ -19,6 +20,7 @@ export function useLatkeControls(onReset) {
     cameraHeight: { value: defaultCamera.cameraHeight, min: 0.4, max: 3.2, step: 0.02, label: 'Aim height' },
     downwardAngle: { value: defaultCamera.downwardAngle, min: 2, max: 34, step: 0.5, label: 'Downward angle' },
     bloomStrength: { value: defaultCamera.bloomStrength, min: 0, max: 1.5, step: 0.02, label: 'Bloom' },
+    bloomThreshold: { value: defaultCamera.bloomThreshold, min: 0.25, max: 0.95, step: 0.01, label: 'Bloom threshold' },
     depthOfField: folder({
       focusDepth: { value: defaultCamera.focusDepth, min: -2.1, max: 2, step: 0.02, label: 'Focus depth' },
       focusFalloff: { value: defaultCamera.focusFalloff, min: 0.2, max: 4.8, step: 0.02, label: 'Focus falloff' },
