@@ -66,20 +66,6 @@ function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch 
           <span>Lotsa Latkes!</span>
         </span>
       </header>
-      <svg className="title-filters" aria-hidden="true" width="0" height="0">
-        <defs>
-          <filter id="ragged-title" x="-5%" y="-18%" width="110%" height="136%">
-            <feTurbulence type="fractalNoise" baseFrequency=".055 .21" numOctaves="3" seed="31" result="noise" />
-            <feColorMatrix in="noise" type="matrix" values="1 0 0 0 0  0 .38 0 0 .31  0 0 1 0 0  0 0 0 1 0" result="roughness" />
-            <feDisplacementMap in="SourceGraphic" in2="roughness" scale="11" xChannelSelector="R" yChannelSelector="G" />
-          </filter>
-          <filter id="ragged-title-small" x="-6%" y="-16%" width="112%" height="132%">
-            <feTurbulence type="fractalNoise" baseFrequency=".075 .26" numOctaves="3" seed="31" result="noise" />
-            <feColorMatrix in="noise" type="matrix" values="1 0 0 0 0  0 .38 0 0 .31  0 0 1 0 0  0 0 0 1 0" result="roughness" />
-            <feDisplacementMap in="SourceGraphic" in2="roughness" scale="5.5" xChannelSelector="R" yChannelSelector="G" />
-          </filter>
-        </defs>
-      </svg>
       <div className="hero-copy">
         <p className="kicker"><span aria-hidden="true">✦</span> The great Hanukkah latke poll <span aria-hidden="true">✦</span></p>
         <h1>Lotsa Latkes!</h1>

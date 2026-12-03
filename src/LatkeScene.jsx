@@ -22,7 +22,7 @@ const profile = [
 ];
 const last = 1 + profile.length * rimSegments;
 
-function makeSkin() {
+function makeSkin(burn) {
   const geometry = new BufferGeometry();
   const indexes = [];
   const colors = new Float32Array((last + 1) * 3);
@@ -37,7 +37,9 @@ function makeSkin() {
     for (let i = 0; i < rimSegments; i++) {
       const a = 1 + ring * rimSegments + i;
       const shade = profile[ring][2] * (0.955 + 0.045 * Math.cos(i * 4.13 + ring * 1.7));
-      colors.set([shade, shade, shade], a * 3);
+      const edge = Math.max(0, Math.min(1, (profile[ring][0] - 0.74) / 0.26)) ** 1.35;
+      const char = edge * burn;
+      colors.set([shade * (1 - char * 0.2), shade * (1 - char * 0.45), shade * (1 - char * 0.62)], a * 3);
       if (!ring) continue;
       const b = 1 + ring * rimSegments + (i + 1) % rimSegments;
       indexes.push(a - rimSegments, a, b - rimSegments, b - rimSegments, a, b);
@@ -91,7 +93,7 @@ function makeShadowTexture() {
 }
 
 function makeVisual(body, map, shadowTexture, shadowGeometry, contour, seed, detail) {
-  const geometry = makeSkin();
+  const geometry = makeSkin(body.burn);
   geometry.boundingSphere = new Sphere(new Vector3(), body.rx * 1.42 + body.thickness);
   const material = new MeshStandardMaterial({
     map, color: new Color(body.shade, body.shade, body.shade), roughness: 0.84, vertexColors: true,
@@ -259,7 +261,6 @@ function mixPose(target, previous, current, alpha) {
 
 function World({ stacks, reduced, debug, cameraSettings, physics }) {
   const { camera, size, gl, invalidate } = useThree();
-  const pointer = useRef(null);
   const grab = useRef(null);
   const physicsRef = useRef(physics);
   const dimensions = useRef(size);
@@ -368,7 +369,6 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       simulation.current = null;
       const pointerId = grab.current?.id;
       grab.current = null;
-      pointer.current = null;
       delete gl.domElement.dataset.dragging;
       if (pointerId !== undefined && gl.domElement.hasPointerCapture(pointerId)) {
         gl.domElement.releasePointerCapture(pointerId);
@@ -397,9 +397,8 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
     const raycaster = new Raycaster();
     const mouse = new Vector2();
     const plane = new Plane(new Vector3(0, 0, 1));
-    const hoverPlane = new Plane(new Vector3(0, 0, 1));
     const hitPoint = new Vector3();
-    let last = null;
+    let press = null;
     function aim(event) {
       const rect = canvas.getBoundingClientRect();
       mouse.set((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2);
@@ -422,14 +421,13 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       const index = -1;
       const handle = body.hub;
       plane.constant = -hit.point.z;
-      grab.current = {
-        body, index, id: event.pointerId, x: hit.point.x, y: hit.point.y,
+      press = {
+        body, index, id: event.pointerId, planeZ: hit.point.z,
+        startX: event.clientX, startY: event.clientY,
+        x: hit.point.x, y: hit.point.y,
         offsetX: hit.point.x - handle.x, offsetY: hit.point.y - handle.y,
       };
       canvas.setPointerCapture(event.pointerId);
-      canvas.dataset.dragging = '';
-      last = pointer.current = null;
-      kick();
     }
     function move(event) {
       if (grab.current) {
@@ -442,31 +440,24 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
         }
         return;
       }
-      if (reduced || event.pointerType === 'touch') return;
+      if (!press || press.id !== event.pointerId) return;
+      const dx = event.clientX - press.startX;
+      const dy = event.clientY - press.startY;
+      if (dx * dx + dy * dy < 25) return;
+      plane.constant = -press.planeZ;
       aim(event);
-      if (!raycaster.ray.intersectPlane(hoverPlane, hitPoint)) return;
-      const next = { x: hitPoint.x, y: hitPoint.y };
-      if (!last || event.timeStamp - last.time > 120) {
-        last = { ...next, time: event.timeStamp };
-        return;
-      }
-      const previous = pointer.current;
-      pointer.current = {
-        ...next,
-        dx: next.x - last.x + (previous?.dx || 0),
-        dy: next.y - last.y + (previous?.dy || 0),
-        cameraZ: camera.position.z,
-        depthX: raycaster.ray.direction.x / raycaster.ray.direction.z,
-        depthY: raycaster.ray.direction.y / raycaster.ray.direction.z,
-      };
-      last = { ...next, time: event.timeStamp };
+      if (!raycaster.ray.intersectPlane(plane, hitPoint)) return;
+      grab.current = { ...press, x: hitPoint.x, y: hitPoint.y };
+      press = null;
+      canvas.dataset.dragging = '';
       kick();
     }
-    function leave() {
-      last = pointer.current = null;
-    }
     function release(event) {
-      if (!grab.current || grab.current.id !== event.pointerId) return;
+      if (press?.id === event.pointerId) press = null;
+      if (!grab.current || grab.current.id !== event.pointerId) {
+        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+        return;
+      }
       grab.current = null;
       if (reduced && simulation.current) {
         simulation.current.releasing = true;
@@ -474,23 +465,21 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       }
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       delete canvas.dataset.dragging;
-      leave();
       kick();
     }
     canvas.addEventListener('pointerdown', grabLatke);
     canvas.addEventListener('pointermove', move);
-    canvas.addEventListener('pointerleave', leave);
     canvas.addEventListener('pointerup', release);
     canvas.addEventListener('pointercancel', release);
     canvas.addEventListener('lostpointercapture', release);
     return () => {
-      const currentId = grab.current?.id;
+      const currentId = grab.current?.id ?? press?.id;
       grab.current = null;
+      press = null;
       delete canvas.dataset.dragging;
       if (currentId !== undefined && canvas.hasPointerCapture(currentId)) canvas.releasePointerCapture(currentId);
       canvas.removeEventListener('pointerdown', grabLatke);
       canvas.removeEventListener('pointermove', move);
-      canvas.removeEventListener('pointerleave', leave);
       canvas.removeEventListener('pointerup', release);
       canvas.removeEventListener('pointercancel', release);
       canvas.removeEventListener('lostpointercapture', release);
@@ -529,8 +518,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       active.debt += elapsed;
       while (active.debt >= stepTime) {
         world.bodies.forEach((body, index) => mixPose(previous[index], body, body, 1));
-        stepWorld(world, pointer.current, held);
-        pointer.current = null;
+        stepWorld(world, held);
         active.debt -= stepTime;
       }
     }

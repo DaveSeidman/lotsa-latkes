@@ -191,6 +191,7 @@ function makeBody(x, y, rx, thickness, random, lane) {
     orientation, angularVelocity, pendingSpin: new Vector3(), basis, flex: new Float32Array(sides),
     contactLoad: 0, volumeGradient: new Float64Array(shell.length * 3), restVolume: cageVolume(shell, hub),
     points: [hub, ...rotatingPoints], textureAngle: random() * tau, shade: 0.84 + random() * 0.16,
+    burn: 0.16 + random() * 0.72,
     onFloor: false, hasSupport: false, supportX: 0, supportZ: 0,
     restNormal: new Vector3(0, 1, 0),
     edgeUnevenness: [(random() - 0.5) * 0.19, (random() - 0.5) * 0.16],
@@ -264,44 +265,6 @@ function flexEdge(body, index, amount, flexibility) {
     const sector = (index + i + sides) % sides;
     const weight = (1 - Math.abs(i) / 5) ** 1.3;
     body.flex[sector] = clamp(body.flex[sector] + amount * weight * flexibility, -body.rx * 0.24, body.rx * 0.24);
-  }
-}
-
-function nudge(body, pointer, world) {
-  const scale = pointer.cameraZ ? 1 - body.hub.z / pointer.cameraZ : 1;
-  const x = pointer.x + (pointer.depthX || 0) * body.hub.z;
-  const y = pointer.y + (pointer.depthY || 0) * body.hub.z;
-  const dx = pointer.dx * scale;
-  const dy = pointer.dy * scale;
-  const speed = Math.hypot(dx, dy);
-  if (speed < 0.002) return;
-  let closest = 0;
-  let distance = Infinity;
-  for (let i = 0; i < sides; i++) {
-    const edge = body.ring[i];
-    const d = Math.hypot(edge.x - x, edge.y - y);
-    if (edge.chip < 0.075 && d < distance) {
-      distance = d;
-      closest = i;
-    }
-  }
-  const silhouette = contactEdge(body, 0, y > body.hub.y ? 1 : -1).support;
-  const inside = ((body.hub.x - x) / body.rx) ** 2 + ((body.hub.y - y) / Math.max(0.1, silhouette)) ** 2 < 1;
-  if (distance > 0.43 && !inside) return;
-  const gain = Math.min(0.042 / speed, 0.19);
-  for (const p of body.points) {
-    const influence = 0.27 + 0.7 * Math.max(0, 1 - Math.hypot(p.x - x, p.y - y) / 1.2);
-    p.px -= dx * gain * influence;
-    p.py -= dy * gain * influence;
-    p.pz -= Math.min(speed, 0.26) * 0.045 * influence;
-  }
-  if (distance < 0.33) {
-    const sign = body.basis.normal[1] >= 0 ? 1 : -1;
-    flexEdge(body, closest, sign * Math.min(0.16, speed * 1.26) * (1 - distance / 0.42), world.settings.flexibility);
-  }
-  if (distance < 0.33 && speed > 0.164 / world.settings.crumbliness) {
-    const impulse = Math.min(0.24, speed) / speed * 4.4;
-    crack(body, closest, dx * impulse, dy * impulse, world);
   }
 }
 
@@ -746,7 +709,7 @@ function pullGrab(body, grab, { stringStiffness, stringDamping }) {
   }
 }
 
-function integrate(body, world, pointer, grab) {
+function integrate(body, world, grab) {
   const { floor, height, settings } = world;
   body.cooldown -= stepTime;
   const held = grab?.body === body;
@@ -755,7 +718,6 @@ function integrate(body, world, pointer, grab) {
     body.angularVelocity.multiplyScalar(0.98);
     body.pendingSpin.multiplyScalar(0.3);
   }
-  else if (pointer && body.active && !world.stack) nudge(body, pointer, world);
   if (body.lane !== undefined) {
     const force = (body.lane - body.hub.x) * 0.012;
     for (const p of body.points) p.px -= force;
@@ -879,13 +841,24 @@ export function resizeWorld(world, height, widthRatio, grab) {
   }
 }
 
-export function stepWorld(world, pointer, grab) {
+export function stepWorld(world, grab) {
   const { bodies } = world;
-  const contacts = [];
+  const contacts = world.contactBuffer ??= [];
+  contacts.length = 0;
   for (const body of bodies) {
     for (const link of body.connections) link.impulse = 0;
-    integrate(body, world, pointer, grab);
+    integrate(body, world, grab);
     settleBounds(body, world, true);
+  }
+  const candidates = world.collisionCandidates ??= [];
+  candidates.length = 0;
+  for (let i = 0; i < bodies.length; i++) {
+    const a = bodies[i];
+    for (let j = i + 1; j < bodies.length; j++) {
+      const b = bodies[j];
+      const margin = a.rx + b.rx + 0.55;
+      if (Math.abs(a.hub.x - b.hub.x) < margin && Math.abs(a.hub.y - b.hub.y) < margin) candidates.push(a, b);
+    }
   }
   for (let pass = 0; pass < 5; pass++) {
     for (const body of bodies) {
@@ -895,11 +868,8 @@ export function stepWorld(world, pointer, grab) {
       limitShell(body, world.settings.flexibility);
       settleBounds(body, world);
     }
-    for (let i = 0; i < bodies.length; i++) {
-      const a = bodies[i];
-      for (let j = i + 1; j < bodies.length; j++) {
-        collide(a, bodies[j], pass === 0 ? contacts : null);
-      }
+    for (let pair = 0; pair < candidates.length; pair += 2) {
+      collide(candidates[pair], candidates[pair + 1], pass === 0 ? contacts : null);
     }
   }
   for (const body of bodies) {
