@@ -11,7 +11,7 @@ export const heroLatkeCount = 32;
 const tau = Math.PI * 2;
 export const defaultPhysics = {
   gravity: 17, restitution: 0.04, friction: 0.49, airDrag: 0.994, flexibility: 1,
-  stringStiffness: 84, stringDamping: 12,
+  stringStiffness: 110, stringDamping: 10,
   tension: 1.24, spinTransfer: 0.14, spinDamping: 0.942, crumbliness: 1.28,
 };
 const reboundThreshold = 0.038;
@@ -690,9 +690,9 @@ function pullGrab(body, grab, { stringStiffness, stringDamping }) {
   let pullX = dx * stringStiffness - vx * stringDamping;
   let pullY = dy * stringStiffness - vy * stringDamping;
   const force = Math.hypot(pullX, pullY);
-  if (force > 34) {
-    pullX *= 34 / force;
-    pullY *= 34 / force;
+  if (force > 90) {
+    pullX *= 90 / force;
+    pullY *= 90 / force;
   }
   // Spread the center-tether force across the body so the lattice moves with it,
   // rather than stretching away from a single pinned core point.
@@ -737,7 +737,8 @@ function integrate(body, world, grab) {
   }
   const airX = world.stack ? 0.86 : settings.airDrag - 0.028;
   const dragX = held ? 0.95 : airX + (0.80 - airX) * body.contactLoad;
-  const dragY = held ? 0.988 : settings.airDrag + (0.83 - settings.airDrag) * body.contactLoad;
+  const floorContact = body.onFloor ? body.contactLoad : 0;
+  const dragY = held ? 0.994 : settings.airDrag + (0.83 - settings.airDrag) * floorContact;
   body.touching = body.onFloor = body.hasSupport = false;
   for (const p of body.points) {
     if (Math.abs(p.dent) > 0.00003) {

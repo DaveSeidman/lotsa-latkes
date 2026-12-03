@@ -116,10 +116,10 @@ function makeVisual(body, map, shadowTexture, shadowGeometry, bubbleGeometry, bu
   });
   const shreds = makePotatoShreds(seed, detail);
   const random = randomSource(seed ^ 0x6ac19f37);
-  const bubbleSpecs = Array.from({ length: 44 }, () => {
+  const bubbleSpecs = Array.from({ length: 56 }, () => {
     const angle = random() * tau;
     const radius = Math.sqrt(random()) * 0.92;
-    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, size: 0.008 + random() ** 2 * 0.016 };
+    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, size: 0.018 + random() ** 2 * 0.034 };
   });
   const bubbles = new InstancedMesh(bubbleGeometry, bubbleMaterial, bubbleSpecs.length);
   bubbles.frustumCulled = false;
@@ -383,8 +383,8 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
     const shadowGeometry = new PlaneGeometry(1, 1);
     const bubbleGeometry = new SphereGeometry(1, 8, 6);
     const bubbleMaterial = new MeshPhysicalMaterial({
-      color: '#e1a453', metalness: 0.06, roughness: 0.17, clearcoat: 1,
-      clearcoatRoughness: 0.055, envMapIntensity: 1.8,
+      color: '#f0b95f', metalness: 0.03, roughness: 0.13, clearcoat: 1,
+      clearcoatRoughness: 0.04, envMapIntensity: 2.0,
     });
     const group = new Group();
     const surface = makeSurface(map, gl);

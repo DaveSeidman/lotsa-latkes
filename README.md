@@ -2,6 +2,8 @@
 
 An interactive Hanukkah poll built with Vite, React, and React Three Fiber. Thirty-two 3D latkes rain into a pile, flex a little on impact, and shed potato shreds when swiped. The poll floats over a lightly blurred hero and presents four questions, one at a time. The same overlay shows shared results.
 
+The scene uses the [Kiara Interior HDRI from Poly Haven](https://polyhaven.com/a/kiara_interior), released under CC0.
+
 ## Run locally
 
 Use Node.js 24 or a Node.js 22 release with built-in SQLite support.

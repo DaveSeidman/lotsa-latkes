@@ -257,6 +257,7 @@ function App() {
 
   useEffect(() => {
     function shortcuts(event) {
+      if (!import.meta.env.DEV) return;
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === 'F1') {
         event.preventDefault();
