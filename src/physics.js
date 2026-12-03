@@ -10,7 +10,8 @@ export const worldWidth = 12;
 export const heroLatkeCount = 32;
 const tau = Math.PI * 2;
 export const defaultPhysics = {
-  gravity: 17, restitution: 0.04, friction: 0.49, airDrag: 0.975, flexibility: 1, dragStrength: 0.174,
+  gravity: 17, restitution: 0.04, friction: 0.49, airDrag: 0.975, flexibility: 1,
+  stringStiffness: 58, stringDamping: 14,
   tension: 1.24, spinTransfer: 0.26, spinDamping: 0.942, crumbliness: 1.28,
 };
 const reboundThreshold = 0.038;
@@ -171,12 +172,15 @@ export function makeWorld(height, stacks, seed = 73, settings = defaultPhysics) 
     });
   } else {
     const laneCount = clamp(Math.round(worldWidth / (3 * sizeScale)), 2, 6);
-    const laneWidth = worldWidth / laneCount;
+    const maxRadius = 1.5 * sizeScale * 1.17;
+    const laneMargin = Math.max(0, maxRadius + 0.32);
+    const laneSpan = worldWidth - 2 * laneMargin;
+    const laneWidth = laneSpan / laneCount;
     for (let i = 0; i < heroLatkeCount; i++) {
       const rx = 1.5 * sizeScale * (0.78 + random() * 0.39);
       const order = i % laneCount;
       const lane = order % 2 === 0 ? order / 2 : laneCount - 1 - (order - 1) / 2;
-      const x = -worldWidth / 2 + (lane + 0.5 + (random() - 0.5) * 0.22) * laneWidth;
+      const x = -laneSpan / 2 + (lane + 0.5 + (random() - 0.5) * 0.12) * laneWidth;
       const y = height / 2 + rx + 0.08 + i * (0.185 + height * 0.032);
       bodies.push(makeBody(x, y, rx, rx * (0.119 + random() * 0.027), random));
     }
@@ -662,21 +666,35 @@ function limitShell(body, flexibility) {
   }
 }
 
-function pullGrab(body, grab, { dragStrength, gravity }) {
+function pullGrab(body, grab, { stringStiffness, stringDamping }) {
   const handle = grab.index < 0 ? body.hub : body.ring[grab.index];
   grab.followX ??= handle.x + grab.offsetX;
   grab.followY ??= handle.y + grab.offsetY;
-  grab.followX += (grab.x - grab.followX) * 0.41;
-  grab.followY += (grab.y - grab.followY) * 0.41;
+  grab.followX += (grab.x - grab.followX) * 0.32;
+  grab.followY += (grab.y - grab.followY) * 0.32;
   const dx = grab.followX - grab.offsetX - handle.x;
   const dy = grab.followY - grab.offsetY - handle.y;
-  const pullX = clamp(dx * dragStrength - (handle.x - handle.px) * 0.48, -0.119, 0.119);
-  const pullY = clamp(dy * dragStrength - (handle.y - handle.py) * 0.48 + gravity * stepTime ** 2, -0.119, 0.119);
-  for (const p of body.points) {
-    const distance = Math.hypot(p.x - handle.x, p.y - handle.y, p.z - handle.z);
-    const strength = 0.68 + Math.max(0, 1 - distance / (body.rx * 1.3)) * 0.32;
-    p.px -= pullX * strength;
-    p.py -= pullY * strength;
+  const vx = (handle.x - handle.px) / stepTime;
+  const vy = (handle.y - handle.py) / stepTime;
+  let pullX = dx * stringStiffness - vx * stringDamping;
+  let pullY = dy * stringStiffness - vy * stringDamping;
+  const force = Math.hypot(pullX, pullY);
+  if (force > 25) {
+    pullX *= 25 / force;
+    pullY *= 25 / force;
+  }
+  // Share the tether load across the attachment and its nearest rim points. The
+  // soft-body links carry the pull inward while this symmetric load limits torque.
+  const attachments = grab.index < 0
+    ? [[handle, 1]]
+    : [
+      [body.ring[(grab.index + sides - 1) % sides], 0.2],
+      [handle, 0.6],
+      [body.ring[(grab.index + 1) % sides], 0.2],
+    ];
+  for (const [point, weight] of attachments) {
+    point.px -= pullX * weight * stepTime ** 2;
+    point.py -= pullY * weight * stepTime ** 2;
   }
 }
 
@@ -684,7 +702,11 @@ function integrate(body, world, pointer, grab) {
   const { floor, height, settings } = world;
   body.cooldown -= stepTime;
   const held = grab?.body === body;
-  if (held) pullGrab(body, grab, settings);
+  if (held) {
+    pullGrab(body, grab, settings);
+    body.angularVelocity.multiplyScalar(0.994);
+    body.pendingSpin.multiplyScalar(0.45);
+  }
   else if (pointer && body.active && !world.stack) nudge(body, pointer, world);
   if (body.lane !== undefined) {
     const force = (body.lane - body.hub.x) * 0.012;
