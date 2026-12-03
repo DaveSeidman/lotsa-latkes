@@ -12,7 +12,7 @@ const tau = Math.PI * 2;
 export const defaultPhysics = {
   gravity: 17, restitution: 0.04, friction: 0.49, airDrag: 0.975, flexibility: 1,
   stringStiffness: 58, stringDamping: 14,
-  tension: 1.24, spinTransfer: 0.26, spinDamping: 0.942, crumbliness: 1.28,
+  tension: 1.24, spinTransfer: 0.14, spinDamping: 0.942, crumbliness: 1.28,
 };
 const reboundThreshold = 0.038;
 const directions = Array.from({ length: sides }, (_, i) => {
@@ -87,7 +87,7 @@ function makeBody(x, y, rx, thickness, random, lane) {
   const depth = stack ? 0 : (random() - 0.56) * 2.58;
   const orientation = stack ? new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2 + (random() - 0.5) * 0.09)
     : randomOrientation(random);
-  const angularVelocity = stack ? new Vector3() : new Vector3(random() - 0.5, random() - 0.5, random() - 0.5).multiplyScalar(3.8);
+  const angularVelocity = stack ? new Vector3() : new Vector3(random() - 0.5, random() - 0.5, random() - 0.5).multiplyScalar(0.72);
   const hub = point(x, y, depth);
   const basis = { x: [0, 0, 0], y: [0, 0, 0], normal: [0, 0, 0] };
   readBasis({ orientation, basis });
@@ -110,6 +110,24 @@ function makeBody(x, y, rx, thickness, random, lane) {
   }));
   const poles = [cagePoint(0, 0, poleHeight, -1), cagePoint(0, 0, -poleHeight, -1)];
   const shell = [...ring, ...shoulders[0], ...shoulders[1], ...poles];
+  const gridSize = 6;
+  const grid = Array.from({ length: gridSize * gridSize }, (_, index) => {
+    const column = index % gridSize;
+    const row = Math.floor(index / gridSize);
+    let u = column / (gridSize - 1) * 2 - 1;
+    let v = row / (gridSize - 1) * 2 - 1;
+    const radius = Math.hypot(u, v);
+    if (radius > 0.94) {
+      u *= 0.94 / radius;
+      v *= 0.94 / radius;
+    }
+    return point(
+      x + rx * (u * basis.x[0] + v * basis.y[0]),
+      y + rx * (u * basis.x[1] + v * basis.y[1]),
+      depth + rx * (u * basis.x[2] + v * basis.y[2]),
+    );
+  });
+  const rotatingPoints = [...shell, ...grid];
   const connections = [];
   function connect(a, b, stiffness) {
     connections.push({
@@ -138,11 +156,41 @@ function makeBody(x, y, rx, thickness, random, lane) {
   connect(poles[0], poles[1], 0.34);
   connect(hub, poles[0], 0.22);
   connect(hub, poles[1], 0.22);
+  // A 6 × 6 × 1 soft lattice provides a low-resolution deformer under the detailed shell.
+  for (let row = 0; row < gridSize; row++) {
+    for (let column = 0; column < gridSize; column++) {
+      const index = row * gridSize + column;
+      const node = grid[index];
+      if (column < gridSize - 1) connect(node, grid[index + 1], 0.52);
+      if (row < gridSize - 1) connect(node, grid[index + gridSize], 0.52);
+      if (column < gridSize - 1 && row < gridSize - 1) {
+        connect(node, grid[index + gridSize + 1], 0.24);
+        connect(grid[index + 1], grid[index + gridSize], 0.24);
+      }
+      if (column < gridSize - 2) connect(node, grid[index + 2], 0.18);
+      if (row < gridSize - 2) connect(node, grid[index + 2 * gridSize], 0.18);
+    }
+  }
+  for (const surfacePoint of shell) {
+    let nearest = grid[0];
+    let distance = Infinity;
+    for (const node of grid) {
+      const dx = node.x - surfacePoint.x;
+      const dy = node.y - surfacePoint.y;
+      const dz = node.z - surfacePoint.z;
+      const nextDistance = dx * dx + dy * dy + dz * dz;
+      if (nextDistance < distance) {
+        distance = nextDistance;
+        nearest = node;
+      }
+    }
+    connect(surfacePoint, nearest, 0.17);
+  }
   return {
-    hub, ring, shoulders, poles, shell, connections, rx, lane, depth, thickness, active: false, touching: false,
+    hub, ring, shoulders, poles, shell, grid, rotatingPoints, connections, rx, lane, depth, thickness, active: false, touching: false,
     orientation, angularVelocity, pendingSpin: new Vector3(), basis, flex: new Float32Array(sides),
     contactLoad: 0, volumeGradient: new Float64Array(shell.length * 3), restVolume: cageVolume(shell, hub),
-    points: [hub, ...shell], textureAngle: random() * tau, shade: 0.84 + random() * 0.16,
+    points: [hub, ...rotatingPoints], textureAngle: random() * tau, shade: 0.84 + random() * 0.16,
     onFloor: false, hasSupport: false, supportX: 0, supportZ: 0,
     restNormal: new Vector3(0, 1, 0),
     edgeUnevenness: [(random() - 0.5) * 0.19, (random() - 0.5) * 0.16],
@@ -558,7 +606,7 @@ function settleBounds(body, world, impactAllowed = false) {
 }
 
 function rotateBody(body, spinDamping) {
-  const { angularVelocity, pendingSpin, orientation, hub, shell } = body;
+  const { angularVelocity, pendingSpin, orientation, hub, rotatingPoints } = body;
   angularVelocity.addScaledVector(pendingSpin, 0.24);
   pendingSpin.multiplyScalar(0.76);
   if (body.contactLoad > 0.002) {
@@ -578,7 +626,7 @@ function rotateBody(body, spinDamping) {
     angularVelocity.multiplyScalar(1 - (1 - spinDamping) * body.contactLoad)
       .addScaledVector(tiltAxis, 20 * stepTime * body.contactLoad);
   } else {
-    angularVelocity.multiplyScalar(0.9985);
+    angularVelocity.multiplyScalar(0.9915);
   }
   const speed = angularVelocity.length();
   if (speed < 0.0001) return;
@@ -586,7 +634,7 @@ function rotateBody(body, spinDamping) {
   spinStep.setFromAxisAngle(angularAxis, speed * stepTime);
   orientation.premultiply(spinStep).normalize();
   readBasis(body);
-  for (const p of shell) {
+  for (const p of rotatingPoints) {
     offset.set(p.x - hub.x, p.y - hub.y, p.z - hub.z).applyQuaternion(spinStep);
     p.x = hub.x + offset.x;
     p.y = hub.y + offset.y;
@@ -778,7 +826,7 @@ function scaleCage(body, ratio) {
   body.thickness *= ratio;
   body.restVolume *= ratio ** 3;
   body.inverseMass /= ratio ** 3;
-  for (const p of body.shell) {
+  for (const p of body.rotatingPoints) {
     p.x = hub.x + (p.x - hub.x) * ratio;
     p.y = hub.y + (p.y - hub.y) * ratio;
     p.z = hub.z + (p.z - hub.z) * ratio;
