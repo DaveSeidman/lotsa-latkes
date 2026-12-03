@@ -31,7 +31,7 @@ p, h1, h2, h3 { margin: 0; }
 .latke-scene canvas { display: block; }
 .hero .latke-scene canvas { touch-action: none !important; cursor: grab; }
 .hero .latke-scene canvas[data-dragging] { cursor: grabbing; }
-.hero[data-poll-open="true"] :is(.topbar, .hero-copy, .play-hint) { opacity: 0; pointer-events: none; }
+.hero[data-poll-open="true"] :is(.topbar, .hero-copy) { opacity: 0; pointer-events: none; }
 .hero[data-poll-open="true"] .hero-copy button { pointer-events: none; }
 .debug-legend {
   position: absolute;
@@ -142,27 +142,6 @@ h1 {
 .primary:active { box-shadow: 0 2px 0 #252e81; }
 .primary:disabled { opacity: .52; cursor: default; }
 .hero-copy .button { margin-top: 1.55rem; }
-.play-hint {
-  position: absolute;
-  bottom: max(25px, calc(env(safe-area-inset-bottom) + 14px));
-  left: 50%;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 12px;
-  transform: translateX(-50%);
-  border: 1px solid #eae0d0;
-  border-radius: 99px;
-  color: #343a61;
-  background: #fffffcf2;
-  box-shadow: 0 3px 14px #51301415;
-  font-size: .77rem;
-  font-weight: 750;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.touch-hint { display: none; }
-
 .latke-controls {
   position: fixed;
   top: 18px;
@@ -333,7 +312,6 @@ input:checked + .radio-mark { border: 5px solid var(--blue); }
   .hero-copy { top: 45%; }
   h1 { font-size: clamp(2.56rem, 16vh, 6.5rem); }
   .hero-copy .button { margin-top: .7rem; }
-  .play-hint { bottom: 8px; }
   .poll-dialog { padding: 12px 15px; }
   .question-count { margin-bottom: 4px; }
   .option { min-height: 44px; padding: 7px 11px; }
@@ -345,10 +323,6 @@ input:checked + .radio-mark { border: 5px solid var(--blue); }
   .chart-labels span, .chart-labels small { line-height: 1.18; }
   .result-card, .chart-labels { margin-top: 6px; }
   .result-tally { margin: 5px 0 6px; }
-}
-@media (pointer: coarse) {
-  .mouse-hint { display: none; }
-  .touch-hint { display: inline; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; }

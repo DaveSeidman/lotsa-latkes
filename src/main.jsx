@@ -14,7 +14,6 @@ function Icon({ type, size = 18 }) {
   const paths = {
     close: <path d="m6 6 12 12M18 6 6 18" />,
     next: <path d="M4 12h15m-6-6 6 6-6 6" />,
-    pointer: <><path d="m5 3 14 9-7 1-3 6z" /><path d="m13 15 3 5" /></>,
     check: <path d="m5 12 4 4 10-10" />,
   };
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
@@ -73,9 +72,6 @@ function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch 
           {voted ? (deviceOnly ? 'See my ballot' : 'See the stacks') : 'Cast my vote'} <Icon type="next" size={17} />
         </button>
       </div>
-      {!reduced && <div className="play-hint"><Icon type="pointer" size={16} />
-        <span className="mouse-hint">Drag the latkes around</span><span className="touch-hint">Drag the latkes with your finger</span>
-      </div>}
     </main>
   );
 }
