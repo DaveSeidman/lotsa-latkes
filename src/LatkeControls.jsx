@@ -1,0 +1,50 @@
+import { button, folder, LevaPanel, useControls, useCreateStore } from 'leva';
+import { defaultPhysics } from './physics';
+
+export const defaultCamera = {
+  fieldOfView: 29,
+  cameraHeight: 0.66,
+  downwardAngle: 10,
+  focusDepth: -0.82,
+  focusFalloff: 1.32,
+  blurSize: 14,
+  quizBlur: 4.6,
+};
+
+export function useLatkeControls(onReset) {
+  const store = useCreateStore();
+  const camera = useControls('Camera', {
+    fieldOfView: { value: defaultCamera.fieldOfView, min: 18, max: 55, step: 1, label: 'Field of view' },
+    cameraHeight: { value: defaultCamera.cameraHeight, min: 0.12, max: 2.8, step: 0.02, label: 'Aim height' },
+    downwardAngle: { value: defaultCamera.downwardAngle, min: 0, max: 22, step: 0.5, label: 'Downward angle' },
+    depthOfField: folder({
+      focusDepth: { value: defaultCamera.focusDepth, min: -1.6, max: 2.2, step: 0.02, label: 'Focus depth' },
+      focusFalloff: { value: defaultCamera.focusFalloff, min: 0.18, max: 3.8, step: 0.02, label: 'Focus falloff' },
+      blurSize: { value: defaultCamera.blurSize, min: 0, max: 24, step: 0.5, label: 'Max blur' },
+      quizBlur: { value: defaultCamera.quizBlur, min: 0, max: 20, step: 0.2, label: 'Quiz blur' },
+    }),
+  }, { store });
+
+  const physics = useControls('Physics', {
+    gravity: { value: defaultPhysics.gravity, min: 3, max: 36, step: 0.5, label: 'Gravity' },
+    restitution: { value: defaultPhysics.restitution, min: 0, max: 0.35, step: 0.001, label: 'Restitution' },
+    friction: { value: defaultPhysics.friction, min: 0.1, max: 1, step: 0.02, label: 'Friction' },
+    airDrag: { value: defaultPhysics.airDrag, min: 0.84, max: 0.995, step: 0.001, label: 'Velocity retained in air' },
+    tension: { value: defaultPhysics.tension, min: 0.55, max: 2.1, step: 0.01, label: 'Inner tension' },
+    flexibility: { value: defaultPhysics.flexibility, min: 0.22, max: 1.6, step: 0.02, label: 'Flexibility' },
+    dragStrength: { value: defaultPhysics.dragStrength, min: 0.07, max: 0.34, step: 0.001, label: 'Grab strength' },
+    spinTransfer: { value: defaultPhysics.spinTransfer, min: 0, max: 0.9, step: 0.01, label: 'Spin transfer' },
+    spinDamping: { value: defaultPhysics.spinDamping, min: 0.81, max: 0.98, step: 0.001, label: 'Spin retained on contact' },
+    crumbliness: { value: defaultPhysics.crumbliness, min: 0.3, max: 1.9, step: 0.02, label: 'Crumbliness' },
+    'Drop a fresh batch': button(onReset),
+  }, { store }, [onReset]);
+
+  return { store, camera, physics };
+}
+
+export function LatkeControls({ store, visible, inQuiz = false }) {
+  if (!visible) return null;
+  return <aside className={`latke-controls${inQuiz ? ' in-quiz' : ''}`} aria-label="Live latke controls">
+    <LevaPanel store={store} fill titleBar={{ title: 'Latke controls', drag: false, filter: false }} />
+  </aside>;
+}

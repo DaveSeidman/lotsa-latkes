@@ -1,0 +1,154 @@
+import { useLayoutEffect, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import {
+  Color, DepthTexture, HalfFloatType, Mesh, OrthographicCamera, PlaneGeometry, Scene,
+  ShaderMaterial, Vector2, WebGLRenderTarget,
+} from 'three';
+
+const fragmentShader = `
+  #include <packing>
+  uniform sampler2D image;
+  uniform sampler2D depth;
+  uniform vec2 pixel;
+  uniform float cameraNear;
+  uniform float cameraFar;
+  uniform float cameraDistance;
+  uniform float maxBlur;
+  uniform float overlayBlur;
+  uniform float showDepthBlur;
+  uniform float focusDepth;
+  uniform float focusFalloff;
+  varying vec2 vUv;
+
+  float circleOfConfusion(vec2 uv) {
+    float sampleDepth = texture2D(depth, uv).r;
+    if (sampleDepth > 0.99997) return 1.0;
+    float distance = -perspectiveDepthToViewZ(sampleDepth, cameraNear, cameraFar);
+    return smoothstep(focusDepth, focusDepth + focusFalloff, distance - cameraDistance);
+  }
+
+  vec3 lensColor(vec2 uv) {
+    vec3 color = texture2D(image, uv).rgb;
+    #if defined( TONE_MAPPING )
+      color = toneMapping(color);
+    #endif
+    return color;
+  }
+
+  void main() {
+    float blur = circleOfConfusion(vUv) * showDepthBlur;
+    float radiusPixels = max(blur * maxBlur, overlayBlur);
+    vec3 center = lensColor(vUv);
+    bool background = texture2D(depth, vUv).r > 0.99997;
+    bool emptyArea = false;
+    if (radiusPixels > 0.7 && background) {
+      vec2 step = pixel * radiusPixels;
+      emptyArea = texture2D(depth, vUv + vec2(step.x, 0.0)).r > 0.99997
+        && texture2D(depth, vUv - vec2(step.x, 0.0)).r > 0.99997
+        && texture2D(depth, vUv + vec2(0.0, step.y)).r > 0.99997
+        && texture2D(depth, vUv - vec2(0.0, step.y)).r > 0.99997;
+    }
+    if (radiusPixels > 0.7 && !emptyArea) {
+      vec3 sum = center;
+      float weights = 1.0;
+      // Offset taps across two radii. Reject sharp foreground when gathering a far sample.
+      for (int i = 0; i < 20; i++) {
+        float n = float(i);
+        float angle = n * 2.3999632;
+        float radius = sqrt((n + 0.5) / 20.0);
+        vec2 uv = vUv + vec2(cos(angle), sin(angle)) * radius * pixel * radiusPixels;
+        float neighbor = circleOfConfusion(uv);
+        float depthWeight = smoothstep(radius * blur - 0.31, radius * blur + 0.07, neighbor);
+        float weight = mix(1.0, depthWeight, clamp((radiusPixels - overlayBlur) / radiusPixels, 0.0, 1.0));
+        weight *= exp(-1.25 * radius * radius);
+        sum += lensColor(uv) * weight;
+        weights += weight;
+      }
+      center = sum / weights;
+    }
+    gl_FragColor = vec4(center, 1.0);
+      #include <colorspace_fragment>
+  }
+`;
+
+export function HeroLens({ softened, debug, settings }) {
+  const { gl, size, camera, scene, invalidate } = useThree();
+  const pipeline = useRef(null);
+
+  useLayoutEffect(() => {
+    const dpr = gl.getPixelRatio();
+    const width = Math.max(1, Math.round(size.width * dpr));
+    const height = Math.max(1, Math.round(size.height * dpr));
+    const target = new WebGLRenderTarget(width, height, {
+      type: HalfFloatType,
+      depthTexture: new DepthTexture(width, height),
+      samples: 4,
+    });
+    const material = new ShaderMaterial({
+      uniforms: {
+        image: { value: target.texture },
+        depth: { value: target.depthTexture },
+        pixel: { value: new Vector2(1 / width, 1 / height) },
+        cameraNear: { value: camera.near },
+        cameraFar: { value: camera.far },
+        cameraDistance: { value: camera.position.z },
+        maxBlur: { value: 0 },
+        overlayBlur: { value: 0 },
+        showDepthBlur: { value: 1 },
+        focusDepth: { value: 0 },
+        focusFalloff: { value: 1 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const geometry = new PlaneGeometry(2, 2);
+    const display = new Scene();
+    display.add(new Mesh(geometry, material));
+    const displayCamera = new OrthographicCamera();
+    const previousBackground = scene.background;
+    scene.background = new Color('#fffefa').multiplyScalar(2.75);
+    pipeline.current = { target, display, displayCamera, material };
+    invalidate();
+
+    return () => {
+      pipeline.current = null;
+      scene.background = previousBackground;
+      target.dispose();
+      geometry.dispose();
+      material.dispose();
+    };
+  }, [gl, camera, scene, invalidate, size.height, size.width]);
+
+  useLayoutEffect(() => {
+    invalidate();
+  }, [debug, invalidate, settings, softened]);
+
+  useFrame(() => {
+    if (!pipeline.current) {
+      gl.render(scene, camera);
+      return;
+    }
+    const { target, display, displayCamera, material } = pipeline.current;
+    material.uniforms.cameraDistance.value = camera.position.z / Math.cos(camera.rotation.x);
+    material.uniforms.cameraFar.value = camera.far;
+    const dpr = gl.getPixelRatio();
+    material.uniforms.maxBlur.value = settings.blurSize * dpr;
+    material.uniforms.focusDepth.value = settings.focusDepth;
+    material.uniforms.focusFalloff.value = settings.focusFalloff;
+    material.uniforms.overlayBlur.value = softened ? settings.quizBlur * dpr : 0;
+    material.uniforms.showDepthBlur.value = debug ? 0 : 1;
+    gl.setRenderTarget(target);
+    gl.render(scene, camera);
+    gl.setRenderTarget(null);
+    gl.render(display, displayCamera);
+  }, 1);
+  return null;
+}
