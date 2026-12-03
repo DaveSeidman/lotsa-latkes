@@ -4,7 +4,7 @@ import { randomSource, shoulderRadius, sides } from './physics';
 const tau = Math.PI * 2;
 const sectionSides = 8;
 const golden = ['#e6a244', '#c87c28', '#df9438', '#b8631a', '#ebad56', '#a1521e', '#c47726'].map((hex) => new Color(hex));
-const crisp = ['#a34e19', '#b96620', '#d58932', '#8e4118', '#dca34e'].map((hex) => new Color(hex));
+const crisp = ['#b45d25', '#c9782f', '#df9842', '#a95624', '#e4ad5c'].map((hex) => new Color(hex));
 
 function geometryData() {
   return { positions: [], colors: [], indices: [] };
@@ -22,7 +22,8 @@ function appendShred(data, random, {
   const kink = length * (random() - 0.5) * 0.072;
   const twist = (random() - 0.5) * 1.46;
   const seed = random() * tau;
-  const endShade = 0.65 + random() * 0.22;
+  const endShade = 0.76 + random() * 0.16;
+  const redness = 0.84 + random() * 0.32;
   for (let section = 0; section <= segments; section++) {
     const along = section / segments;
     const center = along - 0.5;
@@ -36,17 +37,21 @@ function appendShred(data, random, {
     const baseZ = z + arc * lift + center * rise + Math.sin(center * tau + seed) * depth * 0.052;
     const taper = (0.21 + 0.79 * arc ** 0.52) * (0.83 + random() * 0.34);
     const sectionShade = endShade + (1.1 - endShade) * arc ** 0.43;
-    const cooked = 0.83 + Math.sin(seed + section * 1.2) * 0.13;
+    const cooked = 0.91 + Math.sin(seed + section * 1.2) * 0.07;
 
     for (let side = 0; side < sectionSides; side++) {
       const a = side * tau / sectionSides + Math.PI / 8 + twist * center;
       const across = Math.cos(a);
       const up = Math.sin(a);
       const edge = across * width * taper * (0.46 + Math.cos(seed + section + side * 0.9) * 0.06);
-      const crispness = 0.8 + random() * 0.22 + Math.abs(up) * 0.09;
+      const crispness = 0.9 + random() * 0.18 + Math.abs(up) * 0.05;
       positions.push(baseX + edgeX * edge, baseY + edgeY * edge, baseZ + up * depth * taper * 0.5);
       const shade = crispness * sectionShade;
-      colors.push(tint.r * shade, tint.g * shade * cooked, tint.b * shade * cooked * cooked);
+      colors.push(
+        tint.r * shade * redness,
+        tint.g * shade * cooked * (1.08 - (redness - 0.84) * 0.44),
+        tint.b * shade * cooked * cooked * (1.15 - (redness - 0.84) * 0.72),
+      );
       if (section === segments) continue;
       const current = first + section * sectionSides + side;
       const next = first + section * sectionSides + (side + 1) % sectionSides;
@@ -182,10 +187,11 @@ export function makePotatoShreds(seed, detail) {
           // The surface has fine blisters and a slower browning pattern on each strip.
           float blister = (1.0 - smoothstep(0.12, 0.52, length(edges))) * potatoGrain(cells);
           float toast = potatoGrain(floor(crispPosition * 0.28));
-          diffuseColor.rgb *= 0.87 + toast * 0.15 + blister * 0.21;
+          float grain = potatoGrain(floor(crispPosition * 2.1));
+          diffuseColor.rgb *= (0.98 + (grain - 0.5) * 0.08) * (0.87 + toast * 0.15 + blister * 0.21);
         `)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-          roughnessFactor *= 1.04 - blister * 0.31;
+          roughnessFactor *= 1.01 + (1.0 - grain) * 0.06 - blister * 0.31;
         `)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
           vec3 row = dFdx(-vViewPosition);
