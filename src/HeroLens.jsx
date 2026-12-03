@@ -53,15 +53,15 @@ const fragmentShader = `
       vec3 sum = center;
       float weights = 1.0;
       // Offset taps across two radii. Reject sharp foreground when gathering a far sample.
-      for (int i = 0; i < 20; i++) {
+      for (int i = 0; i < 64; i++) {
         float n = float(i);
         float angle = n * 2.3999632;
-        float radius = sqrt((n + 0.5) / 20.0);
+        float radius = sqrt((n + 0.5) / 64.0);
         vec2 uv = vUv + vec2(cos(angle), sin(angle)) * radius * pixel * radiusPixels;
         float neighbor = circleOfConfusion(uv);
         float depthWeight = smoothstep(radius * blur - 0.31, radius * blur + 0.07, neighbor);
         float weight = mix(1.0, depthWeight, clamp((radiusPixels - overlayBlur) / radiusPixels, 0.0, 1.0));
-        weight *= exp(-1.25 * radius * radius);
+        weight *= exp(-1.7 * radius * radius);
         sum += lensColor(uv) * weight;
         weights += weight;
       }

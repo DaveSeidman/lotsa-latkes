@@ -3,7 +3,7 @@ import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, Color, DynamicDrawUsage, EquirectangularReflectionMapping, Group,
   InstancedMesh, LinearFilter, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PCFShadowMap,
-  Plane, PlaneGeometry, Raycaster, ShadowMaterial, Sphere, SphereGeometry, SRGBColorSpace,
+  Plane, PlaneGeometry, Raycaster, ShadowMaterial, Sphere, SphereGeometry, SRGBColorSpace, TorusGeometry,
   TextureLoader, Vector2, Vector3,
 } from 'three';
 import { defaultPhysics, makeWorld, poleHeight, randomSource, resizeWorld, shoulderHeight, shoulderRadius, shoulderSides, sides, stepTime, stepWorld, worldWidth } from './physics';
@@ -116,10 +116,10 @@ function makeVisual(body, map, shadowTexture, shadowGeometry, bubbleGeometry, bu
   });
   const shreds = makePotatoShreds(seed, detail);
   const random = randomSource(seed ^ 0x6ac19f37);
-  const bubbleSpecs = Array.from({ length: 56 }, () => {
+  const bubbleSpecs = Array.from({ length: 224 }, () => {
     const angle = random() * tau;
     const radius = Math.sqrt(random()) * 0.92;
-    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, size: 0.018 + random() ** 2 * 0.034 };
+    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, size: 0.009 + random() ** 2 * 0.017 };
   });
   const bubbles = new InstancedMesh(bubbleGeometry, bubbleMaterial, bubbleSpecs.length);
   bubbles.frustumCulled = false;
@@ -381,12 +381,23 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
     const world = makeWorld(height, stacks, seed.current, physicsRef.current);
     const shadowTexture = makeShadowTexture();
     const shadowGeometry = new PlaneGeometry(1, 1);
-    const bubbleGeometry = new SphereGeometry(1, 8, 6);
+    const bubbleGeometry = new SphereGeometry(1, 12, 8);
     const bubbleMaterial = new MeshPhysicalMaterial({
-      color: '#f0b95f', metalness: 0.03, roughness: 0.13, clearcoat: 1,
-      clearcoatRoughness: 0.04, envMapIntensity: 2.0,
+      color: '#f5c66e', metalness: 0.01, roughness: 0.075, transmission: 0.24,
+      thickness: 0.18, ior: 1.42, clearcoat: 1, clearcoatRoughness: 0.025, envMapIntensity: 2.25,
     });
+    const dragMarker = new Group();
+    const markerRing = new Mesh(new TorusGeometry(0.15, 0.026, 8, 28), new MeshBasicMaterial({
+      color: '#d58a24', depthTest: false, depthWrite: false,
+    }));
+    const markerCore = new Mesh(new SphereGeometry(0.052, 12, 8), new MeshBasicMaterial({
+      color: '#fff8e8', depthTest: false, depthWrite: false,
+    }));
+    markerRing.renderOrder = markerCore.renderOrder = 50;
+    dragMarker.add(markerRing, markerCore);
+    dragMarker.visible = false;
     const group = new Group();
+    group.add(dragMarker);
     const surface = makeSurface(map, gl);
     const heroDetail = Math.min(0.90, 0.45 + width / 2950);
     const visuals = world.bodies.map((body, index) => {
@@ -410,7 +421,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       group.add(floorMesh, debugTools.group);
     }
     simulation.current = {
-      world, group, visuals, debugTools, floorMesh, debug: false,
+      world, group, visuals, debugTools, floorMesh, dragMarker, debug: false,
       previous: world.bodies.map(newPose),
       rendered: world.bodies.map(newPose),
       debt: 0, remaining: Math.max(9, 6 + height / 4), dirty: true,
@@ -442,6 +453,10 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       shadowGeometry.dispose();
       bubbleGeometry.dispose();
       bubbleMaterial.dispose();
+      markerRing.geometry.dispose();
+      markerRing.material.dispose();
+      markerCore.geometry.dispose();
+      markerCore.material.dispose();
     };
   }, [gl, invalidate, map, reduced, stacks]);
 
@@ -503,6 +518,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       if (!raycaster.ray.intersectPlane(plane, hitPoint)) return;
       grab.current = { ...press, x: hitPoint.x, y: hitPoint.y };
       press = null;
+      if (simulation.current?.dragMarker) simulation.current.dragMarker.visible = true;
       canvas.dataset.dragging = '';
       kick();
     }
@@ -513,6 +529,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
         return;
       }
       grab.current = null;
+      if (simulation.current?.dragMarker) simulation.current.dragMarker.visible = false;
       if (reduced && simulation.current) {
         simulation.current.releasing = true;
         simulation.current.remaining = 1.7;
@@ -560,6 +577,10 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       active.dirty = true;
     }
     const held = grab.current;
+    if (active.dragMarker) {
+      active.dragMarker.visible = Boolean(held);
+      if (held) active.dragMarker.position.set(held.x, held.y, held.planeZ + 0.26);
+    }
     function needsSimulation() {
       return active.remaining > 0 || world.bodies.some((body) =>
         !body.touching && body.hub.y - world.floor > body.thickness * 1.4);
