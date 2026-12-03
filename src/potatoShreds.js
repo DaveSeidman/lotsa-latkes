@@ -246,5 +246,7 @@ export function makeCrumbMesh(seed, size) {
   }
   const mesh = new Mesh(makeGeometry(data, false), crumbMaterial);
   mesh.scale.setScalar(size);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
   return mesh;
 }

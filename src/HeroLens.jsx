@@ -69,6 +69,7 @@ const fragmentShader = `
       }
       center = sum / weights;
     }
+    if (background) center *= mix(0.965, 1.0, smoothstep(0.0, 1.0, vUv.y));
     vec3 bloom = vec3(0.0);
     vec2 bloomStep = pixel * 4.0;
     vec3 glowEast = lensColor(vUv + vec2(bloomStep.x, 0.0));

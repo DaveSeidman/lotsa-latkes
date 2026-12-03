@@ -3,7 +3,7 @@ import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, Color, DynamicDrawUsage, EquirectangularReflectionMapping, Group,
   InstancedMesh, LinearFilter, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PCFShadowMap,
-  Plane, PlaneGeometry, Raycaster, ShadowMaterial, Sphere, SphereGeometry, SRGBColorSpace, TorusGeometry,
+  Plane, PlaneGeometry, Raycaster, Sphere, SphereGeometry, SRGBColorSpace, TorusGeometry,
   TextureLoader, Vector2, Vector3,
 } from 'three';
 import { defaultPhysics, makeWorld, poleHeight, randomSource, resizeWorld, shoulderHeight, shoulderRadius, shoulderSides, sides, stepTime, stepWorld, worldWidth } from './physics';
@@ -25,6 +25,44 @@ const profile = [
   [0.86, -0.49, 0.76], [0.61, -0.55, 0.78], [0.31, -0.59, 0.78],
 ];
 const last = 1 + profile.length * rimSegments;
+
+function makeCyclorama(floor, height) {
+  const width = 36;
+  const radius = 2.6;
+  const curveStart = -6.5;
+  const path = [{ y: floor, z: 14 }, { y: floor, z: curveStart }];
+  for (let i = 1; i <= 24; i++) {
+    const angle = i / 24 * Math.PI * 0.5;
+    path.push({ y: floor + radius * (1 - Math.cos(angle)), z: curveStart - radius * Math.sin(angle) });
+  }
+  path.push({ y: floor + radius + height + 12, z: curveStart - radius });
+
+  const geometry = new BufferGeometry();
+  const positions = [];
+  const colors = [];
+  const indices = [];
+  const front = new Color('#f8f7f4');
+  const back = new Color('#ece9e2');
+  path.forEach(({ y, z }, row) => {
+    const shade = front.clone().lerp(back, row / (path.length - 1) * 0.62);
+    positions.push(-width / 2, y, z, width / 2, y, z);
+    colors.push(shade.r, shade.g, shade.b, shade.r, shade.g, shade.b);
+    if (row === 0) return;
+    const a = (row - 1) * 2;
+    const b = a + 1;
+    const c = row * 2;
+    const d = c + 1;
+    indices.push(a, b, c, b, d, c);
+  });
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+  geometry.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.96 });
+  const mesh = new Mesh(geometry, material);
+  mesh.receiveShadow = true;
+  return mesh;
+}
 
 function makeSkin(burn) {
   const geometry = new BufferGeometry();
@@ -435,11 +473,8 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
     const warmup = reduced ? (stacks ? 950 : 1290) : stacks ? 0 : 39;
     for (let i = 0; i < warmup; i++) stepWorld(world);
     const debugTools = stacks ? null : makeLatkeDebug(world.bodies, visuals);
-    const floorMesh = stacks ? null : new Mesh(new PlaneGeometry(36, 30), new ShadowMaterial({ color: '#3b2d25', opacity: 0.44, depthWrite: false }));
+    const floorMesh = stacks ? null : makeCyclorama(world.floor, height);
     if (floorMesh) {
-      floorMesh.position.y = world.floor - 0.02;
-      floorMesh.rotation.x = -Math.PI / 2;
-      floorMesh.receiveShadow = true;
       group.add(floorMesh, debugTools.group);
     }
     simulation.current = {
@@ -660,10 +695,10 @@ function HeroKeyLight() {
     invalidate();
     return () => scene.remove(key.target);
   }, [invalidate, scene, size.height, size.width]);
-  return <directionalLight ref={light} color="#fff4e2" intensity={3.05} castShadow
+  return <directionalLight ref={light} color="#fff4e2" intensity={3.25} castShadow
     shadow-mapSize={[2048, 2048]} shadow-camera-left={-7.8} shadow-camera-right={7.8}
     shadow-camera-top={8.6} shadow-camera-bottom={-8.6} shadow-camera-near={0.5}
-    shadow-camera-far={45} shadow-bias={-0.00013} shadow-normalBias={0.004} shadow-radius={1.55} />;
+    shadow-camera-far={45} shadow-bias={-0.0001} shadow-normalBias={0.002} shadow-radius={0.85} />;
 }
 
 class CanvasBoundary extends Component {
@@ -693,14 +728,14 @@ export function LatkeScene({
           frameloop="demand"
           fallback={fallback}
         >
-          <ambientLight intensity={stacks ? 0.69 : 0.36} />
-          <hemisphereLight color="#fff6df" groundColor="#a56d46" intensity={stacks ? 0.94 : 0.88} />
+          <ambientLight intensity={stacks ? 0.55 : 0.28} />
+          <hemisphereLight color="#fff6df" groundColor="#a56d46" intensity={stacks ? 0.74 : 0.7} />
           {stacks
             ? <directionalLight position={[-4, 7, 8]} color="#fff1dc" intensity={2.65} castShadow
-              shadow-mapSize={[1024, 1024]} shadow-camera-left={-14} shadow-camera-right={14}
+              shadow-mapSize={[2048, 2048]} shadow-camera-left={-14} shadow-camera-right={14}
               shadow-camera-top={14} shadow-camera-bottom={-14} shadow-camera-far={60} shadow-bias={-0.0002} />
             : <HeroKeyLight />}
-          <directionalLight position={[5, -3, 5]} color="#fff8ec" intensity={stacks ? 0.94 : 1.12} />
+          <directionalLight position={[5, -3, 5]} color="#fff8ec" intensity={stacks ? 0.78 : 0.92} />
           <Suspense fallback={null}>
             <World stacks={stacks} reduced={reduced} debug={debug} cameraSettings={cameraSettings} physics={physics} />
             {!stacks && <HeroLens softened={softened} debug={debug} settings={cameraSettings} />}
