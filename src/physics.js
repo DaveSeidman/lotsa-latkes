@@ -752,7 +752,7 @@ function integrate(body, world, grab) {
       p.dent *= 0.91;
     }
     const vx = (p.x - p.px) * dragX;
-    const vy = clamp((p.y - p.py) * dragY, -0.083, held ? 0.115 : 0.027);
+    const vy = clamp((p.y - p.py) * dragY, -0.083, held ? 0.115 : 0.14);
     const vz = (p.z - p.pz) * 0.84;
     p.pz = p.z;
     p.px = p.x;
