@@ -10,9 +10,9 @@ export const worldWidth = 12;
 export const heroLatkeCount = 32;
 const tau = Math.PI * 2;
 export const defaultPhysics = {
-  gravity: 17, restitution: 0.04, friction: 0.49, airDrag: 0.994, flexibility: 1,
-  stringStiffness: 190, stringDamping: 10,
-  tension: 1.24, spinTransfer: 0.14, spinDamping: 0.942, crumbliness: 1.28,
+  gravity: 17, restitution: 0.008, friction: 0.49, airDrag: 0.994, flexibility: 1.35,
+  stringStiffness: 290, stringDamping: 10,
+  tension: 0.7, spinTransfer: 0.14, spinDamping: 0.942, crumbliness: 1.28,
 };
 const reboundThreshold = 0.038;
 const directions = Array.from({ length: sides }, (_, i) => {
@@ -136,39 +136,39 @@ function makeBody(x, y, rx, thickness, random, lane) {
     });
   }
   for (let i = 0; i < sides; i++) {
-    connect(hub, ring[i], stack ? 0.44 : 0.27);
-    connect(ring[i], ring[(i + 1) % sides], stack ? 0.65 : 0.51);
-    connect(ring[i], ring[(i + 4) % sides], stack ? 0.38 : 0.25);
+    connect(hub, ring[i], stack ? 0.44 : 0.21);
+    connect(ring[i], ring[(i + 1) % sides], stack ? 0.65 : 0.36);
+    connect(ring[i], ring[(i + 4) % sides], stack ? 0.38 : 0.17);
   }
   for (let i = 0; i < shoulderSides; i++) {
     const sector = i * (sides / shoulderSides);
     const next = (i + 1) % shoulderSides;
     for (let faceIndex = 0; faceIndex < 2; faceIndex++) {
       const shoulder = shoulders[faceIndex][i];
-      connect(shoulder, shoulders[faceIndex][next], 0.43);
-      connect(shoulder, ring[sector], 0.31);
-      connect(shoulder, ring[(sector + sides - 1) % sides], 0.24);
-      connect(shoulder, ring[(sector + 1) % sides], 0.24);
-      connect(poles[faceIndex], shoulder, 0.34);
+      connect(shoulder, shoulders[faceIndex][next], 0.34);
+      connect(shoulder, ring[sector], 0.24);
+      connect(shoulder, ring[(sector + sides - 1) % sides], 0.18);
+      connect(shoulder, ring[(sector + 1) % sides], 0.18);
+      connect(poles[faceIndex], shoulder, 0.26);
     }
-    connect(shoulders[0][i], shoulders[1][i], 0.30);
+    connect(shoulders[0][i], shoulders[1][i], 0.23);
   }
-  connect(poles[0], poles[1], 0.34);
-  connect(hub, poles[0], 0.22);
-  connect(hub, poles[1], 0.22);
+  connect(poles[0], poles[1], 0.27);
+  connect(hub, poles[0], 0.18);
+  connect(hub, poles[1], 0.18);
   // A 6 × 6 × 1 soft lattice provides a low-resolution deformer under the detailed shell.
   for (let row = 0; row < gridSize; row++) {
     for (let column = 0; column < gridSize; column++) {
       const index = row * gridSize + column;
       const node = grid[index];
-      if (column < gridSize - 1) connect(node, grid[index + 1], 0.52);
-      if (row < gridSize - 1) connect(node, grid[index + gridSize], 0.52);
+      if (column < gridSize - 1) connect(node, grid[index + 1], 0.36);
+      if (row < gridSize - 1) connect(node, grid[index + gridSize], 0.36);
       if (column < gridSize - 1 && row < gridSize - 1) {
-        connect(node, grid[index + gridSize + 1], 0.24);
-        connect(grid[index + 1], grid[index + gridSize], 0.24);
+        connect(node, grid[index + gridSize + 1], 0.14);
+        connect(grid[index + 1], grid[index + gridSize], 0.14);
       }
-      if (column < gridSize - 2) connect(node, grid[index + 2], 0.18);
-      if (row < gridSize - 2) connect(node, grid[index + 2 * gridSize], 0.18);
+      if (column < gridSize - 2) connect(node, grid[index + 2], 0.10);
+      if (row < gridSize - 2) connect(node, grid[index + 2 * gridSize], 0.10);
     }
   }
   for (const surfacePoint of shell) {
@@ -184,7 +184,7 @@ function makeBody(x, y, rx, thickness, random, lane) {
         nearest = node;
       }
     }
-    connect(surfacePoint, nearest, 0.17);
+    connect(surfacePoint, nearest, 0.12);
   }
   return {
     hub, ring, shoulders, poles, shell, grid, rotatingPoints, connections, rx, lane, depth, thickness, active: false, touching: false,
@@ -285,7 +285,7 @@ function projectConnections(body, tension) {
     const x = dx * factor;
     const y = dy * factor;
     const z = dz * factor;
-    const damping = 0.84;
+    const damping = 0.95;
     a.x += x;
     a.y += y;
     a.z += z;
@@ -345,7 +345,7 @@ function restoreVolume(body, tension) {
   if (Math.abs(error) < restVolume * 0.012) return;
   let strength = 0;
   for (const value of volumeGradient) strength += value * value;
-  const correction = clamp(error, -restVolume * 0.21, restVolume * 0.21)
+  const correction = clamp(error, -restVolume * 0.15, restVolume * 0.15)
     / Math.max(0.0001, strength * (1 + 1.15 / tension));
   for (let i = 0; i < shell.length; i++) {
     const p = shell[i];
@@ -355,9 +355,9 @@ function restoreVolume(body, tension) {
     p.x += x;
     p.y += y;
     p.z += z;
-    p.px += x * 0.89;
-    p.py += y * 0.89;
-    p.pz += z * 0.89;
+    p.px += x * 0.96;
+    p.py += y * 0.96;
+    p.pz += z * 0.96;
   }
 }
 
@@ -390,7 +390,10 @@ function shiftContact(p, dx, dy) {
 
 function separate(body, { index, point: contact }, dx, dy) {
   for (const p of body.points) {
-    shiftContact(p, dx * 0.88, dy * 0.88);
+    const distance = Math.hypot(p.x - contact.x, p.y - contact.y, p.z - contact.z);
+    const local = Math.max(0, 1 - distance / (body.rx * 1.05));
+    const weight = 0.18 + 0.82 * local * local;
+    shiftContact(p, dx * weight, dy * weight);
   }
   if (index < 0) {
     shiftContact(contact, dx * 0.34, dy * 0.34);
@@ -628,11 +631,11 @@ function limitBending(body, flexibility) {
     const tangent = py * u - px * v;
     const lift = dx * nx + dy * ny + dz * nz;
     // Adjacent sectors can curl out of plane while a narrow radial bound keeps them from crossing.
-    const radius = clamp(radial, rx * 0.73, rx * 1.1);
+    const radius = clamp(radial, rx * 0.61, rx * 1.2);
     const radialCorrection = radius - radial;
-    const tangentLimit = radius * 0.115;
+    const tangentLimit = radius * 0.18;
     const tangentCorrection = clamp(tangent, -tangentLimit, tangentLimit) - tangent;
-    const curl = body.lane !== undefined ? thickness * 0.2 : rx * 0.22 * flexibility;
+    const curl = body.lane !== undefined ? thickness * 0.2 : rx * 0.28 * flexibility;
     const liftCorrection = clamp(lift, -curl, curl) - lift;
     const cx = radialCorrection * u - tangentCorrection * v;
     const cy = radialCorrection * v + tangentCorrection * u;
@@ -662,8 +665,8 @@ function limitShell(body, flexibility) {
       const dz = p.z - (hub.z + radial * (rim.z - hub.z));
       const localHeight = dx * nx + dy * ny + dz * nz;
       const base = thickness * (isPole ? poleHeight : shoulderHeight);
-      const min = base * Math.max(0.42, 0.83 - flexibility * 0.22);
-      const max = base * (1.17 + flexibility * 0.21);
+      const min = base * Math.max(0.3, 0.76 - flexibility * 0.22);
+      const max = base * (1.2 + flexibility * 0.24);
       const axial = clamp(localHeight * sign, min, max) * sign - localHeight;
       const px = dx - localHeight * nx;
       const py = dy - localHeight * ny;
@@ -681,8 +684,8 @@ function pullGrab(body, grab, { stringStiffness, stringDamping }) {
   const handle = grab.index < 0 ? body.hub : body.ring[grab.index];
   grab.followX ??= handle.x + grab.offsetX;
   grab.followY ??= handle.y + grab.offsetY;
-  grab.followX += (grab.x - grab.followX) * 0.48;
-  grab.followY += (grab.y - grab.followY) * 0.48;
+  grab.followX += (grab.x - grab.followX) * 0.58;
+  grab.followY += (grab.y - grab.followY) * 0.58;
   const dx = grab.followX - grab.offsetX - handle.x;
   const dy = grab.followY - grab.offsetY - handle.y;
   const vx = (handle.x - handle.px) / stepTime;
@@ -690,9 +693,9 @@ function pullGrab(body, grab, { stringStiffness, stringDamping }) {
   let pullX = dx * stringStiffness - vx * stringDamping;
   let pullY = dy * stringStiffness - vy * stringDamping;
   const force = Math.hypot(pullX, pullY);
-  if (force > 180) {
-    pullX *= 180 / force;
-    pullY *= 180 / force;
+  if (force > 360) {
+    pullX *= 360 / force;
+    pullY *= 360 / force;
   }
   // Spread the center-tether force across the body so the lattice moves with it,
   // rather than stretching away from a single pinned core point.
@@ -858,7 +861,7 @@ export function stepWorld(world, grab) {
       if (Math.abs(a.hub.x - b.hub.x) < margin && Math.abs(a.hub.y - b.hub.y) < margin) candidates.push(a, b);
     }
   }
-  for (let pass = 0; pass < 5; pass++) {
+  for (let pass = 0; pass < 4; pass++) {
     for (const body of bodies) {
       projectConnections(body, world.settings.tension);
       if (pass === 2) restoreVolume(body, world.settings.tension);

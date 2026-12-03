@@ -67,7 +67,6 @@ function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch 
         </span>
       </header>
       <div className="hero-copy">
-        <p className="kicker"><span aria-hidden="true">✦</span> The great Hanukkah latke poll <span aria-hidden="true">✦</span></p>
         <h1>Lotsa Latkes!</h1>
         <p className="lede">Everybody likes their latkes a little differently.<br className="desktop-break" /> How do you like yours?</p>
         <button className="button primary" type="button" aria-haspopup="dialog" onClick={onOpen}>

@@ -14,6 +14,7 @@ import { defaultCamera } from './LatkeControls';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 const tau = Math.PI * 2;
+const bubbleNormalAxis = new Vector3(0, 0, 1);
 const texturePath = import.meta.env.BASE_URL + 'latke.webp';
 const environmentPath = import.meta.env.BASE_URL + 'kiara-interior.hdr';
 const rimSegments = sides * 3;
@@ -119,12 +120,14 @@ function makeVisual(body, map, shadowTexture, shadowGeometry, bubbleGeometry, bu
   const bubbleSpecs = Array.from({ length: 224 }, () => {
     const angle = random() * tau;
     const radius = Math.sqrt(random()) * 0.92;
-    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, size: 0.009 + random() ** 2 * 0.017 };
+    return { angle, radius, size: 0.009 + random() ** 2 * 0.017 };
   });
   const bubbles = new InstancedMesh(bubbleGeometry, bubbleMaterial, bubbleSpecs.length);
   bubbles.frustumCulled = false;
   return {
-    mesh, shadow, shreds, bubbles, bubbleSpecs, bubbleObject: new Object3D(), crumbs: [], rim,
+    mesh, shadow, shreds, bubbles, bubbleSpecs, bubbleObject: new Object3D(),
+    bubbleA: new Vector3(), bubbleB: new Vector3(), bubbleC: new Vector3(), bubbleD: new Vector3(),
+    bubblePosition: new Vector3(), bubbleNormal: new Vector3(), crumbs: [], rim,
     normal: new Vector3(), radial: new Vector3(), tangent: new Vector3(), sectionNormal: new Vector3(),
   };
 }
@@ -154,6 +157,16 @@ function measureSkin(body, shreds, normal) {
       lower + (scale(shoulders[1][next], nextRim, shoulderRadius, shoulderHeight, -1) - lower) * along,
     );
   }
+}
+
+function sampleSkinAttribute(attribute, lowerLayer, upperLayer, segment0, segment1, radialMix, angleMix, a, b, c, d, out) {
+  const low0 = lowerLayer < 0 ? 0 : 1 + lowerLayer * rimSegments + segment0;
+  const high0 = 1 + upperLayer * rimSegments + segment0;
+  const low1 = lowerLayer < 0 ? 0 : 1 + lowerLayer * rimSegments + segment1;
+  const high1 = 1 + upperLayer * rimSegments + segment1;
+  a.fromBufferAttribute(attribute, low0).lerp(b.fromBufferAttribute(attribute, high0), radialMix);
+  c.fromBufferAttribute(attribute, low1).lerp(d.fromBufferAttribute(attribute, high1), radialMix);
+  out.copy(a).lerp(c, angleMix);
 }
 
 function showSkin(body, visual, index, floor, stack) {
@@ -215,18 +228,27 @@ function showSkin(body, visual, index, floor, stack) {
   mesh.geometry.boundingSphere.radius = rx * 1.42 + thickness;
   mesh.position.set(hub.x, hub.y, hub.z);
   posePotatoShreds(visual.shreds, body, normal, mesh.position);
-  const { bubbles, bubbleSpecs, bubbleObject } = visual;
+  const { bubbles, bubbleSpecs, bubbleObject, bubbleA, bubbleB, bubbleC, bubbleD, bubblePosition, bubbleNormal } = visual;
+  const positions = mesh.geometry.attributes.position;
+  const normals = mesh.geometry.attributes.normal;
   for (let i = 0; i < bubbleSpecs.length; i++) {
     const spec = bubbleSpecs[i];
-    const x = spec.x * rx;
-    const y = spec.y * rx;
-    const lift = thickness * (0.66 - Math.hypot(spec.x, spec.y) * 0.44);
-    bubbleObject.position.set(
-      hub.x + basis.x[0] * x + basis.y[0] * y + basis.normal[0] * lift,
-      hub.y + basis.x[1] * x + basis.y[1] * y + basis.normal[1] * lift,
-      hub.z + basis.x[2] * x + basis.y[2] * y + basis.normal[2] * lift,
-    );
-    bubbleObject.scale.setScalar(spec.size);
+    const upperLayer = Math.max(0, profile.findIndex(([width]) => width >= spec.radius));
+    const lowerLayer = upperLayer - 1;
+    const lowerWidth = lowerLayer < 0 ? 0 : profile[lowerLayer][0];
+    const radialMix = Math.max(0, Math.min(1, (spec.radius - lowerWidth) / (profile[upperLayer][0] - lowerWidth)));
+    const angleIndex = spec.angle / tau * rimSegments;
+    const segment0 = Math.floor(angleIndex) % rimSegments;
+    const segment1 = (segment0 + 1) % rimSegments;
+    const angleMix = angleIndex - Math.floor(angleIndex);
+    sampleSkinAttribute(positions, lowerLayer, upperLayer, segment0, segment1, radialMix, angleMix,
+      bubbleA, bubbleB, bubbleC, bubbleD, bubblePosition);
+    sampleSkinAttribute(normals, lowerLayer, upperLayer, segment0, segment1, radialMix, angleMix,
+      bubbleA, bubbleB, bubbleC, bubbleD, bubbleNormal);
+    bubbleNormal.normalize();
+    bubbleObject.position.copy(bubblePosition).add(hub).addScaledVector(bubbleNormal, spec.size * 0.38);
+    bubbleObject.quaternion.setFromUnitVectors(bubbleNormalAxis, bubbleNormal);
+    bubbleObject.scale.set(spec.size, spec.size, spec.size * 0.56);
     bubbleObject.updateMatrix();
     bubbles.setMatrixAt(i, bubbleObject.matrix);
   }

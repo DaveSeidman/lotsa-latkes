@@ -25,7 +25,8 @@ const fragmentShader = `
     float sampleDepth = texture2D(depth, uv).r;
     if (sampleDepth > 0.99997) return 1.0;
     float distance = -perspectiveDepthToViewZ(sampleDepth, cameraNear, cameraFar);
-    return smoothstep(focusDepth, focusDepth + focusFalloff, distance - cameraDistance);
+    float defocus = abs((distance - cameraDistance) - focusDepth);
+    return smoothstep(0.0, focusFalloff, defocus);
   }
 
   vec3 lensColor(vec2 uv) {
@@ -127,7 +128,7 @@ export function HeroLens({ softened, debug, settings }) {
     display.add(new Mesh(geometry, material));
     const displayCamera = new OrthographicCamera();
     const previousBackground = scene.background;
-    scene.background = new Color('#fffefa').multiplyScalar(2.75);
+    scene.background = new Color('#f7f6f2').multiplyScalar(2.75);
     pipeline.current = { target, display, displayCamera, material };
     invalidate();
 

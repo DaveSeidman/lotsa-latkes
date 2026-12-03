@@ -1,7 +1,7 @@
 :root {
   font-family: 'DM Sans Variable', sans-serif;
   color: #222854;
-  background: #fffdf9;
+  background: #f7f6f2;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -25,7 +25,7 @@ p, h1, h2, h3 { margin: 0; }
   isolation: isolate;
   height: 100dvh;
   overflow: hidden;
-  background: radial-gradient(ellipse at 50% 26%, white 25%, #fffefa 76%, #f9f1e4 155%);
+  background: radial-gradient(ellipse at 50% 26%, #f7f6f2 25%, #f7f6f2 76%, #f6eee2 155%);
 }
 .latke-scene, .hero-scrim { position: absolute; inset: 0; }
 .latke-scene canvas { display: block; }
@@ -113,7 +113,7 @@ h1 {
   font-size: clamp(3.8rem, 11.3vw, 10.6rem);
   font-weight: 900;
   line-height: .98;
-  letter-spacing: -.077em;
+  letter-spacing: -.087em;
   margin: .08em 0 .15em;
   text-wrap: balance;
 }
