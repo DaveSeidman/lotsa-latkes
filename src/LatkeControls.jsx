@@ -4,7 +4,7 @@ import { defaultPhysics } from './physics';
 export const defaultCamera = {
   fieldOfView: 29,
   cameraHeight: 0.66,
-  downwardAngle: 10,
+  downwardAngle: 15,
   focusDepth: -0.82,
   focusFalloff: 1.32,
   blurSize: 14,
@@ -16,7 +16,7 @@ export function useLatkeControls(onReset) {
   const camera = useControls('Camera', {
     fieldOfView: { value: defaultCamera.fieldOfView, min: 18, max: 55, step: 1, label: 'Field of view' },
     cameraHeight: { value: defaultCamera.cameraHeight, min: 0.12, max: 2.8, step: 0.02, label: 'Aim height' },
-    downwardAngle: { value: defaultCamera.downwardAngle, min: 0, max: 22, step: 0.5, label: 'Downward angle' },
+    downwardAngle: { value: defaultCamera.downwardAngle, min: 0, max: 30, step: 0.5, label: 'Downward angle' },
     depthOfField: folder({
       focusDepth: { value: defaultCamera.focusDepth, min: -1.6, max: 2.2, step: 0.02, label: 'Focus depth' },
       focusFalloff: { value: defaultCamera.focusFalloff, min: 0.18, max: 3.8, step: 0.02, label: 'Focus falloff' },
@@ -32,7 +32,8 @@ export function useLatkeControls(onReset) {
     airDrag: { value: defaultPhysics.airDrag, min: 0.84, max: 0.995, step: 0.001, label: 'Velocity retained in air' },
     tension: { value: defaultPhysics.tension, min: 0.55, max: 2.1, step: 0.01, label: 'Inner tension' },
     flexibility: { value: defaultPhysics.flexibility, min: 0.22, max: 1.6, step: 0.02, label: 'Flexibility' },
-    dragStrength: { value: defaultPhysics.dragStrength, min: 0.07, max: 0.34, step: 0.001, label: 'Grab strength' },
+    stringStiffness: { value: defaultPhysics.stringStiffness, min: 18, max: 110, step: 1, label: 'String stiffness' },
+    stringDamping: { value: defaultPhysics.stringDamping, min: 4, max: 26, step: 0.5, label: 'String damping' },
     spinTransfer: { value: defaultPhysics.spinTransfer, min: 0, max: 0.9, step: 0.01, label: 'Spin transfer' },
     spinDamping: { value: defaultPhysics.spinDamping, min: 0.81, max: 0.98, step: 0.001, label: 'Spin retained on contact' },
     crumbliness: { value: defaultPhysics.crumbliness, min: 0.3, max: 1.9, step: 0.02, label: 'Crumbliness' },

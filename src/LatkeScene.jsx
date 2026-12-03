@@ -412,18 +412,15 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
     function grabLatke(event) {
       if (event.button !== 0 || !event.isPrimary || grab.current || !simulation.current) return;
       aim(event);
-      const { visuals, world, rendered } = simulation.current;
+      const { visuals, world } = simulation.current;
       const hit = raycaster.intersectObjects(visuals.map((visual) => visual.mesh), false)[0];
       if (!hit) return;
       const bodyIndex = visuals.findIndex((visual) => visual.mesh === hit.object);
       const body = world.bodies[bodyIndex];
-      const visible = rendered[bodyIndex];
-      const edge = visible.ring.reduce((closest, point, index) => {
-        const distance = hit.point.distanceToSquared(point);
-        return distance < closest.distance ? { index, distance } : closest;
-      }, { index: -1, distance: Infinity });
-      const index = edge.distance < hit.point.distanceToSquared(visible.hub) ? edge.index : -1;
-      const handle = index < 0 ? body.hub : body.ring[index];
+      // Tie the spring to the soft-body core. A rim attachment creates a large
+      // lever arm, so every cursor move spins the whole latke like a handle.
+      const index = -1;
+      const handle = body.hub;
       plane.constant = -hit.point.z;
       grab.current = {
         body, index, id: event.pointerId, x: hit.point.x, y: hit.point.y,
