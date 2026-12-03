@@ -704,8 +704,8 @@ function integrate(body, world, pointer, grab) {
   const held = grab?.body === body;
   if (held) {
     pullGrab(body, grab, settings);
-    body.angularVelocity.multiplyScalar(0.994);
-    body.pendingSpin.multiplyScalar(0.45);
+    body.angularVelocity.multiplyScalar(0.98);
+    body.pendingSpin.multiplyScalar(0.3);
   }
   else if (pointer && body.active && !world.stack) nudge(body, pointer, world);
   if (body.lane !== undefined) {
