@@ -1,18 +1,21 @@
 import { Component, Suspense, useLayoutEffect, useRef } from 'react';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, Color, DynamicDrawUsage, Group,
-  LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, PCFShadowMap, Plane, PlaneGeometry, Raycaster, ShadowMaterial, Sphere, SRGBColorSpace,
+  BufferAttribute, BufferGeometry, CanvasTexture, Color, DynamicDrawUsage, EquirectangularReflectionMapping, Group,
+  InstancedMesh, LinearFilter, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PCFShadowMap,
+  Plane, PlaneGeometry, Raycaster, ShadowMaterial, Sphere, SphereGeometry, SRGBColorSpace,
   TextureLoader, Vector2, Vector3,
 } from 'three';
-import { defaultPhysics, makeWorld, poleHeight, resizeWorld, shoulderHeight, shoulderRadius, shoulderSides, sides, stepTime, stepWorld, worldWidth } from './physics';
+import { defaultPhysics, makeWorld, poleHeight, randomSource, resizeWorld, shoulderHeight, shoulderRadius, shoulderSides, sides, stepTime, stepWorld, worldWidth } from './physics';
 import { makeCrumbMesh, makePotatoShreds, posePotatoShreds } from './potatoShreds';
 import { HeroLens } from './HeroLens';
 import { makeLatkeDebug } from './LatkeDebug';
 import { defaultCamera } from './LatkeControls';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 const tau = Math.PI * 2;
 const texturePath = import.meta.env.BASE_URL + 'latke.webp';
+const environmentPath = import.meta.env.BASE_URL + 'kiara-interior.hdr';
 const rimSegments = sides * 3;
 const stackScale = 12;
 const profile = [
@@ -92,7 +95,7 @@ function makeShadowTexture() {
   return map;
 }
 
-function makeVisual(body, map, shadowTexture, shadowGeometry, contour, seed, detail) {
+function makeVisual(body, map, shadowTexture, shadowGeometry, bubbleGeometry, bubbleMaterial, contour, seed, detail) {
   const geometry = makeSkin(body.burn);
   geometry.boundingSphere = new Sphere(new Vector3(), body.rx * 1.42 + body.thickness);
   const material = new MeshStandardMaterial({
@@ -112,7 +115,18 @@ function makeVisual(body, map, shadowTexture, shadowGeometry, contour, seed, det
     return { u: Math.cos(angle), v: Math.sin(angle), radius };
   });
   const shreds = makePotatoShreds(seed, detail);
-  return { mesh, shadow, shreds, crumbs: [], rim, normal: new Vector3(), radial: new Vector3(), tangent: new Vector3(), sectionNormal: new Vector3() };
+  const random = randomSource(seed ^ 0x6ac19f37);
+  const bubbleSpecs = Array.from({ length: 44 }, () => {
+    const angle = random() * tau;
+    const radius = Math.sqrt(random()) * 0.92;
+    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, size: 0.008 + random() ** 2 * 0.016 };
+  });
+  const bubbles = new InstancedMesh(bubbleGeometry, bubbleMaterial, bubbleSpecs.length);
+  bubbles.frustumCulled = false;
+  return {
+    mesh, shadow, shreds, bubbles, bubbleSpecs, bubbleObject: new Object3D(), crumbs: [], rim,
+    normal: new Vector3(), radial: new Vector3(), tangent: new Vector3(), sectionNormal: new Vector3(),
+  };
 }
 
 function measureSkin(body, shreds, normal) {
@@ -201,6 +215,22 @@ function showSkin(body, visual, index, floor, stack) {
   mesh.geometry.boundingSphere.radius = rx * 1.42 + thickness;
   mesh.position.set(hub.x, hub.y, hub.z);
   posePotatoShreds(visual.shreds, body, normal, mesh.position);
+  const { bubbles, bubbleSpecs, bubbleObject } = visual;
+  for (let i = 0; i < bubbleSpecs.length; i++) {
+    const spec = bubbleSpecs[i];
+    const x = spec.x * rx;
+    const y = spec.y * rx;
+    const lift = thickness * (0.66 - Math.hypot(spec.x, spec.y) * 0.44);
+    bubbleObject.position.set(
+      hub.x + basis.x[0] * x + basis.y[0] * y + basis.normal[0] * lift,
+      hub.y + basis.x[1] * x + basis.y[1] * y + basis.normal[1] * lift,
+      hub.z + basis.x[2] * x + basis.y[2] * y + basis.normal[2] * lift,
+    );
+    bubbleObject.scale.setScalar(spec.size);
+    bubbleObject.updateMatrix();
+    bubbles.setMatrixAt(i, bubbleObject.matrix);
+  }
+  bubbles.instanceMatrix.needsUpdate = true;
 
   const height = Math.max(0, hub.y - halfHeight - floor);
   const blur = Math.min(1, height / 7);
@@ -231,7 +261,7 @@ function newPose(body) {
     ring: body.ring.map((p) => ({ ...p })),
     shoulders: body.shoulders.map((ring) => ring.map((p) => ({ ...p }))),
     poles: body.poles.map((p) => ({ ...p })),
-    basis: { normal: [...body.basis.normal] },
+    basis: { x: [...body.basis.x], y: [...body.basis.y], normal: [...body.basis.normal] },
   };
 }
 
@@ -252,22 +282,38 @@ function mixPose(target, previous, current, alpha) {
       move(target.shoulders[i][j], previous.shoulders[i][j], current.shoulders[i][j]);
     }
   }
-  for (let i = 0; i < 3; i++) {
-    const from = previous.basis.normal[i];
-    target.basis.normal[i] = from + (current.basis.normal[i] - from) * alpha;
+  for (const axis of ['x', 'y', 'normal']) {
+    for (let i = 0; i < 3; i++) {
+      const from = previous.basis[axis][i];
+      target.basis[axis][i] = from + (current.basis[axis][i] - from) * alpha;
+    }
   }
   return target;
 }
 
 function World({ stacks, reduced, debug, cameraSettings, physics }) {
-  const { camera, size, gl, invalidate } = useThree();
+  const { camera, size, gl, scene, invalidate } = useThree();
   const grab = useRef(null);
   const physicsRef = useRef(physics);
   const dimensions = useRef(size);
   const simulation = useRef(null);
   const seed = useRef(Math.floor(Math.random() * 0x100000000));
   const map = useLoader(TextureLoader, texturePath);
+  const environment = useLoader(HDRLoader, environmentPath);
   const { fieldOfView, cameraHeight, downwardAngle } = cameraSettings;
+
+  useLayoutEffect(() => {
+    const previousEnvironment = scene.environment;
+    const previousIntensity = scene.environmentIntensity;
+    environment.mapping = EquirectangularReflectionMapping;
+    scene.environment = environment;
+    scene.environmentIntensity = 0.58;
+    invalidate();
+    return () => {
+      scene.environment = previousEnvironment;
+      scene.environmentIntensity = previousIntensity;
+    };
+  }, [environment, invalidate, scene]);
 
   useLayoutEffect(() => {
     physicsRef.current = physics;
@@ -335,6 +381,11 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
     const world = makeWorld(height, stacks, seed.current, physicsRef.current);
     const shadowTexture = makeShadowTexture();
     const shadowGeometry = new PlaneGeometry(1, 1);
+    const bubbleGeometry = new SphereGeometry(1, 8, 6);
+    const bubbleMaterial = new MeshPhysicalMaterial({
+      color: '#e1a453', metalness: 0.06, roughness: 0.17, clearcoat: 1,
+      clearcoatRoughness: 0.055, envMapIntensity: 1.8,
+    });
     const group = new Group();
     const surface = makeSurface(map, gl);
     const heroDetail = Math.min(0.90, 0.45 + width / 2950);
@@ -342,8 +393,8 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       const seed = 1463 + index * 7763 + (stacks ? 7047 : 0);
       const depthDetail = body.depth > 0.05 ? 1 : body.depth > -0.57 ? 0.82 : 0.67;
       const detail = stacks ? 0.38 : heroDetail * depthDetail;
-      const visual = makeVisual(body, surface.map, shadowTexture, shadowGeometry, surface.contour, seed, detail);
-      group.add(visual.shadow, visual.mesh, visual.shreds.mesh);
+      const visual = makeVisual(body, surface.map, shadowTexture, shadowGeometry, bubbleGeometry, bubbleMaterial, surface.contour, seed, detail);
+      group.add(visual.shadow, visual.mesh, visual.shreds.mesh, visual.bubbles);
       if (reduced) return visual;
       showSkin(body, visual, index, world.floor, world.stack);
       return visual;
@@ -376,10 +427,11 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       debugTools?.dispose();
       floorMesh?.geometry.dispose();
       floorMesh?.material.dispose();
-      visuals.forEach(({ mesh, shadow, shreds, crumbs }) => {
+      visuals.forEach(({ mesh, shadow, shreds, bubbles, crumbs }) => {
         mesh.geometry.dispose();
         mesh.material.dispose();
         shadow.material.dispose();
+        bubbles.dispose();
         shreds.mesh.geometry.dispose();
         shreds.mesh.material.dispose();
         shreds.mesh.customDepthMaterial.dispose();
@@ -388,6 +440,8 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       surface.map.dispose();
       shadowTexture.dispose();
       shadowGeometry.dispose();
+      bubbleGeometry.dispose();
+      bubbleMaterial.dispose();
     };
   }, [gl, invalidate, map, reduced, stacks]);
 
@@ -563,10 +617,10 @@ function HeroKeyLight() {
     invalidate();
     return () => scene.remove(key.target);
   }, [invalidate, scene, size.height, size.width]);
-  return <directionalLight ref={light} color="#fff4e2" intensity={2.62} castShadow
-    shadow-mapSize={[1536, 1536]} shadow-camera-left={-7.8} shadow-camera-right={7.8}
+  return <directionalLight ref={light} color="#fff4e2" intensity={3.05} castShadow
+    shadow-mapSize={[2048, 2048]} shadow-camera-left={-7.8} shadow-camera-right={7.8}
     shadow-camera-top={8.6} shadow-camera-bottom={-8.6} shadow-camera-near={0.5}
-    shadow-camera-far={35} shadow-bias={-0.00013} shadow-normalBias={0.0055} shadow-radius={2.15} />;
+    shadow-camera-far={45} shadow-bias={-0.00013} shadow-normalBias={0.004} shadow-radius={1.55} />;
 }
 
 class CanvasBoundary extends Component {
@@ -590,16 +644,20 @@ export function LatkeScene({
           orthographic={Boolean(stacks)}
           camera={stacks ? { position: [0, 0, 28], near: 0.1, far: 80 }
             : { position: [0, 0, 25], fov: 29, near: 0.5, far: 120 }}
-          shadows={stacks ? false : { type: PCFShadowMap }}
+          shadows={{ type: PCFShadowMap }}
           dpr={[1, 1.55]}
           gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
           frameloop="demand"
           fallback={fallback}
         >
-          <ambientLight intensity={stacks ? 0.78 : 0.31} />
-          <hemisphereLight color="#fff6df" groundColor="#c09068" intensity={stacks ? 1.1 : 0.79} />
-          {stacks ? <directionalLight position={[-4, 7, 8]} color="#fff1dc" intensity={2.0} /> : <HeroKeyLight />}
-          <directionalLight position={[5, -3, 5]} color="#fff8ec" intensity={stacks ? 0.72 : 0.94} />
+          <ambientLight intensity={stacks ? 0.69 : 0.36} />
+          <hemisphereLight color="#fff6df" groundColor="#a56d46" intensity={stacks ? 0.94 : 0.88} />
+          {stacks
+            ? <directionalLight position={[-4, 7, 8]} color="#fff1dc" intensity={2.65} castShadow
+              shadow-mapSize={[1024, 1024]} shadow-camera-left={-14} shadow-camera-right={14}
+              shadow-camera-top={14} shadow-camera-bottom={-14} shadow-camera-far={60} shadow-bias={-0.0002} />
+            : <HeroKeyLight />}
+          <directionalLight position={[5, -3, 5]} color="#fff8ec" intensity={stacks ? 0.94 : 1.12} />
           <Suspense fallback={null}>
             <World stacks={stacks} reduced={reduced} debug={debug} cameraSettings={cameraSettings} physics={physics} />
             {!stacks && <HeroLens softened={softened} debug={debug} settings={cameraSettings} />}

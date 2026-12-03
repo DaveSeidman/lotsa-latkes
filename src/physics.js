@@ -11,7 +11,7 @@ export const heroLatkeCount = 32;
 const tau = Math.PI * 2;
 export const defaultPhysics = {
   gravity: 17, restitution: 0.04, friction: 0.49, airDrag: 0.975, flexibility: 1,
-  stringStiffness: 58, stringDamping: 14,
+  stringStiffness: 84, stringDamping: 12,
   tension: 1.24, spinTransfer: 0.14, spinDamping: 0.942, crumbliness: 1.28,
 };
 const reboundThreshold = 0.038;
@@ -681,8 +681,8 @@ function pullGrab(body, grab, { stringStiffness, stringDamping }) {
   const handle = grab.index < 0 ? body.hub : body.ring[grab.index];
   grab.followX ??= handle.x + grab.offsetX;
   grab.followY ??= handle.y + grab.offsetY;
-  grab.followX += (grab.x - grab.followX) * 0.32;
-  grab.followY += (grab.y - grab.followY) * 0.32;
+  grab.followX += (grab.x - grab.followX) * 0.48;
+  grab.followY += (grab.y - grab.followY) * 0.48;
   const dx = grab.followX - grab.offsetX - handle.x;
   const dy = grab.followY - grab.offsetY - handle.y;
   const vx = (handle.x - handle.px) / stepTime;
@@ -690,9 +690,9 @@ function pullGrab(body, grab, { stringStiffness, stringDamping }) {
   let pullX = dx * stringStiffness - vx * stringDamping;
   let pullY = dy * stringStiffness - vy * stringDamping;
   const force = Math.hypot(pullX, pullY);
-  if (force > 25) {
-    pullX *= 25 / force;
-    pullY *= 25 / force;
+  if (force > 34) {
+    pullX *= 34 / force;
+    pullY *= 34 / force;
   }
   // Share the tether load across the attachment and its nearest rim points. The
   // soft-body links carry the pull inward while this symmetric load limits torque.
