@@ -10,9 +10,9 @@ export const worldWidth = 12;
 export const heroLatkeCount = 32;
 const tau = Math.PI * 2;
 export const defaultPhysics = {
-  gravity: 17, restitution: 0.008, friction: 0.49, airDrag: 0.994, flexibility: 1.35,
-  stringStiffness: 290, stringDamping: 10,
-  tension: 0.7, spinTransfer: 0.14, spinDamping: 0.942, crumbliness: 1.28,
+  gravity: 14.5, restitution: 0.22, friction: 0.67, airDrag: 0.99, flexibility: 1.35,
+  stringStiffness: 290, stringDamping: 11.5,
+  tension: 0.7, spinTransfer: 0, spinDamping: 0.89, crumbliness: 1.68,
 };
 const reboundThreshold = 0.038;
 const directions = Array.from({ length: sides }, (_, i) => {
