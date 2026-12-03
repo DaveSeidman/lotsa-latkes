@@ -10,7 +10,7 @@ export const worldWidth = 12;
 export const heroLatkeCount = 32;
 const tau = Math.PI * 2;
 export const defaultPhysics = {
-  gravity: 17, restitution: 0.04, friction: 0.49, airDrag: 0.975, flexibility: 1,
+  gravity: 17, restitution: 0.04, friction: 0.49, airDrag: 0.994, flexibility: 1,
   stringStiffness: 84, stringDamping: 12,
   tension: 1.24, spinTransfer: 0.14, spinDamping: 0.942, crumbliness: 1.28,
 };
@@ -694,19 +694,15 @@ function pullGrab(body, grab, { stringStiffness, stringDamping }) {
     pullX *= 34 / force;
     pullY *= 34 / force;
   }
-  // Share the tether load across the attachment and its nearest rim points. The
-  // soft-body links carry the pull inward while this symmetric load limits torque.
-  const attachments = grab.index < 0
-    ? [[handle, 1]]
-    : [
-      [body.ring[(grab.index + sides - 1) % sides], 0.2],
-      [handle, 0.6],
-      [body.ring[(grab.index + 1) % sides], 0.2],
-    ];
-  for (const [point, weight] of attachments) {
-    point.px -= pullX * weight * stepTime ** 2;
-    point.py -= pullY * weight * stepTime ** 2;
+  // Spread the center-tether force across the body so the lattice moves with it,
+  // rather than stretching away from a single pinned core point.
+  const stepForce = stepTime ** 2;
+  for (const point of body.points) {
+    point.px -= pullX * stepForce * 0.9;
+    point.py -= pullY * stepForce * 0.9;
   }
+  handle.px -= pullX * stepForce * 0.1;
+  handle.py -= pullY * stepForce * 0.1;
 }
 
 function integrate(body, world, grab) {
@@ -741,7 +737,7 @@ function integrate(body, world, grab) {
   }
   const airX = world.stack ? 0.86 : settings.airDrag - 0.028;
   const dragX = held ? 0.95 : airX + (0.80 - airX) * body.contactLoad;
-  const dragY = held ? 0.956 : settings.airDrag + (0.83 - settings.airDrag) * body.contactLoad;
+  const dragY = held ? 0.988 : settings.airDrag + (0.83 - settings.airDrag) * body.contactLoad;
   body.touching = body.onFloor = body.hasSupport = false;
   for (const p of body.points) {
     if (Math.abs(p.dent) > 0.00003) {
@@ -752,7 +748,8 @@ function integrate(body, world, grab) {
       p.dent *= 0.91;
     }
     const vx = (p.x - p.px) * dragX;
-    const vy = clamp((p.y - p.py) * dragY, -0.083, held ? 0.115 : 0.14);
+    const velocityY = (p.y - p.py) * dragY;
+    const vy = held ? clamp(velocityY, -0.24, 0.24) : velocityY;
     const vz = (p.z - p.pz) * 0.84;
     p.pz = p.z;
     p.px = p.x;
