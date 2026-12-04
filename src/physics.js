@@ -86,7 +86,7 @@ function randomOrientation(random) {
 function makeBody(x, y, rx, thickness, random, lane) {
   const stack = lane !== undefined;
   const depth = stack ? 0 : (random() - 0.56) * 2.58;
-  const orientation = stack ? new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2 + (random() - 0.5) * 0.09)
+  const orientation = stack ? new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2 + 0.12 + (random() - 0.5) * 0.035)
     : randomOrientation(random);
   const angularVelocity = stack ? new Vector3() : new Vector3(random() - 0.5, random() - 0.5, random() - 0.5).multiplyScalar(0.72);
   const hub = point(x, y, depth);
@@ -211,14 +211,15 @@ export function makeWorld(height, stacks, seed = 73, settings = defaultPhysics) 
   const bodies = [];
   const sizeScale = stacks ? 1 : heroScale(height);
   if (stacks) {
-    const laneSpan = Math.min(9, 3 + stacks.length * 1.5);
-    const radius = Math.min(2.08, 6.5 / (stacks.length + 1));
+    const step = height * 0.095;
+    const radius = Math.min(2.08, step * 3.8);
+    const thickness = step * 0.76;
     stacks.forEach((count, column) => {
-      const lane = stacks.length === 1 ? 0 : -laneSpan / 2 + column * laneSpan / (stacks.length - 1);
-      const thickness = Math.min(0.85, Math.max(0.095, (height - 0.55) / 16.4));
+      const lane = worldWidth * ((column + 0.5) / stacks.length - 0.5);
       for (let i = 0; i < count; i++) {
-        bodies.push(makeBody(lane + (random() - 0.5) * 0.23, height / 2 + 0.6 + i * 0.57,
-          radius * (0.9 + random() * 0.09), thickness, random, lane));
+        const y = height * -0.48 + step * (i + 0.5);
+        bodies.push(makeBody(lane + (random() - 0.5) * 0.16, y,
+          radius * (0.92 + random() * 0.08), thickness, random, lane));
       }
     });
   } else {

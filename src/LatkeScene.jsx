@@ -19,7 +19,9 @@ const bubbleNormalAxis = new Vector3(0, 0, 1);
 const texturePath = import.meta.env.BASE_URL + 'latke.webp';
 const environmentPath = import.meta.env.BASE_URL + 'kiara-interior.hdr';
 const rimSegments = sides * 3;
-const stackScale = 12;
+const stackScale = 10;
+const stackDropDuration = 0.95;
+const stackDropStagger = 0.24;
 const profile = [
   [0.22, 0.62, 1], [0.46, 0.6, 1], [0.69, 0.57, 1], [0.88, 0.52, 1],
   [0.965, 0.37, 0.96], [1, 0.11, 0.77], [0.985, -0.22, 0.56], [0.945, -0.4, 0.61],
@@ -370,6 +372,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
   const map = useLoader(TextureLoader, texturePath);
   const environment = useLoader(HDRLoader, environmentPath);
   const { fieldOfView, cameraHeight, downwardAngle } = cameraSettings;
+  const stackHeight = stacks ? size.height * worldWidth / size.width : null;
 
   useLayoutEffect(() => {
     const previousEnvironment = scene.environment;
@@ -427,7 +430,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
     const active = simulation.current;
     const previous = dimensions.current;
     dimensions.current = size;
-    if (!active || !size.width || !size.height || (size.width === previous.width && size.height === previous.height)) return;
+    if (!active || stacks || !size.width || !size.height || (size.width === previous.width && size.height === previous.height)) return;
     const height = size.height * worldWidth / size.width;
     resizeWorld(active.world, height, previous.width / size.width, grab.current);
     if (active.floorMesh) active.floorMesh.position.y = active.world.floor - 0.02;
@@ -441,12 +444,12 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
     active.remaining = Math.max(1.3, active.remaining);
     active.dirty = true;
     invalidate();
-  }, [invalidate, reduced, size]);
+  }, [invalidate, reduced, size, stacks]);
 
   useLayoutEffect(() => {
     const { width, height: pixelHeight } = dimensions.current;
     if (!width || !pixelHeight) return;
-    const height = pixelHeight * worldWidth / width;
+    const height = stackHeight ?? pixelHeight * worldWidth / width;
     const world = makeWorld(height, stacks, seed.current, physicsRef.current);
     const shadowTexture = makeShadowTexture();
     const shadowGeometry = new PlaneGeometry(1, 1);
@@ -468,20 +471,41 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
     group.add(dragMarker);
     const surface = makeSurface(map, gl);
     const heroDetail = Math.min(0.90, 0.45 + width / 2950);
+    const drops = [];
     const visuals = world.bodies.map((body, index) => {
       const seed = 1463 + index * 7763 + (stacks ? 7047 : 0);
       const depthDetail = body.depth > 0.05 ? 1 : body.depth > -0.57 ? 0.82 : 0.67;
       const detail = stacks ? 0.38 : heroDetail * depthDetail;
       const visual = makeVisual(body, surface.map, shadowTexture, shadowGeometry, bubbleGeometry, bubbleMaterial, surface.contour, seed, detail);
-      group.add(visual.shadow, visual.mesh, visual.shreds.mesh, visual.bubbles);
-      if (reduced) return visual;
-      showSkin(body, visual, index, world.floor, world.stack);
+      if (stacks) {
+        showSkin(body, visual, index, world.floor, true);
+        const pivot = new Group();
+        const model = new Group();
+        const { x, y } = body.hub;
+        model.position.set(-x, -y, 0);
+        model.add(visual.mesh, visual.shreds.mesh, visual.bubbles);
+        pivot.add(model);
+        pivot.position.set(x, y, 0);
+        pivot.visible = reduced;
+        group.add(pivot);
+        drops.push({ pivot, y, twist: index % 2 ? -0.52 : 0.52 });
+      } else {
+        group.add(visual.shadow, visual.mesh, visual.shreds.mesh, visual.bubbles);
+        if (!reduced) showSkin(body, visual, index, world.floor, false);
+      }
       return visual;
     });
-    // Settle the result columns once, then render them as a still 3D pile.
-    // Live contact simulation can topple a narrow chart column after it lands.
-    const warmup = stacks ? 950 : reduced ? 1290 : 39;
-    for (let i = 0; i < warmup; i++) stepWorld(world);
+    if (stacks) {
+      const [left, right] = stacks;
+      let order = 0;
+      for (let level = 0; level < Math.max(left, right); level++) {
+        if (level < left) drops[level].delay = order++ * stackDropStagger;
+        if (level < right) drops[left + level].delay = order++ * stackDropStagger;
+      }
+    } else {
+      const warmup = reduced ? 1290 : 39;
+      for (let i = 0; i < warmup; i++) stepWorld(world);
+    }
     const debugTools = stacks ? null : makeLatkeDebug(world.bodies, visuals);
     const floorMesh = stacks ? null : makeCyclorama(world.floor, height);
     if (floorMesh) {
@@ -489,6 +513,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
     }
     simulation.current = {
       world, group, visuals, debugTools, floorMesh, dragMarker, debug: false,
+      drops, stackElapsed: 0, stackStarted: false,
       previous: world.bodies.map(newPose),
       rendered: world.bodies.map(newPose),
       debt: 0, remaining: stacks ? 0 : Math.max(9, 6 + height / 4), dirty: true,
@@ -528,7 +553,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       markerCore.geometry.dispose();
       markerCore.material.dispose();
     };
-  }, [gl, invalidate, map, reduced, stacks]);
+  }, [gl, invalidate, map, reduced, stacks, stackHeight]);
 
   useLayoutEffect(() => {
     if (stacks) return;
@@ -640,6 +665,28 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       mount.current.clear();
       mount.current.add(group);
     }
+    if (stacks) {
+      if (reduced) return;
+      if (active.stackStarted) active.stackElapsed += Math.min(delta, 0.05);
+      active.stackStarted = true;
+      let ongoing = false;
+      for (const { pivot, y, twist, delay } of active.drops) {
+        const progress = (active.stackElapsed - delay) / stackDropDuration;
+        if (progress < 0) {
+          ongoing = true;
+          continue;
+        }
+        const t = Math.min(progress, 1);
+        const eased = t * t * (3 - 2 * t);
+        pivot.visible = true;
+        pivot.position.y = y + (world.height * 0.66 - y) * (1 - eased);
+        pivot.rotation.y = twist * (1 - eased);
+        pivot.rotation.z = twist * 0.22 * (1 - eased);
+        ongoing ||= t < 1;
+      }
+      if (ongoing) invalidate();
+      return;
+    }
     if (debugTools && active.debug !== debug) {
       active.debug = debug;
       debugTools.group.visible = debug;
@@ -659,7 +706,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       return active.remaining > 0 || world.bodies.some((body) =>
         !body.touching && body.hub.y - world.floor > body.thickness * 1.4);
     }
-    const animate = (!stacks && !reduced && needsSimulation()) || (!stacks && Boolean(held)) || (!stacks && active.releasing);
+    const animate = (!reduced && needsSimulation()) || Boolean(held) || active.releasing;
     if (!active.dirty && !animate) return;
     if (animate) {
       const elapsed = Math.min(0.045, delta);
@@ -692,7 +739,7 @@ function StillLatkes({ stacks }) {
     {Array.from({ length: count }, (_, index) => {
       const lane = stacks && index >= stacks[0] ? 1 : 0;
       const level = lane ? index - stacks[0] : index;
-      const style = stacks ? { left: lane ? '75%' : '25%', bottom: `calc(3% + ${level * 7.55}%)` }
+      const style = stacks ? { left: lane ? '75%' : '25%', bottom: `calc(2% + ${level * 9.5}%)` }
         : { left: `${10 + index * 16}%`, bottom: index % 2 ? '6%' : '1%' };
       return <img src={texturePath} alt="" key={index} style={style} />;
     })}

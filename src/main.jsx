@@ -229,8 +229,8 @@ function VoteForm({ id, onSubmit, open }) {
 
 function ResultCard({ question, counts, total, reduced }) {
   const stacks = useMemo(() => getStackSizes(counts, total), [counts[0], counts[1], total]);
-  const percentages = counts.map((count) => count / total * 100);
-  const label = (value) => new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(value) + '%';
+  const percentages = counts.map((count) => total ? count / total * 100 : 0);
+  const label = (value) => new Intl.NumberFormat('en', { maximumFractionDigits: 0 }).format(value) + '%';
   return (
     <article className="result-card">
       <h3 aria-live="polite">{question.title}</h3>
@@ -265,7 +265,7 @@ function Results({ tally, reduced }) {
     <section className="poll-content result-content">
       <h2 id="poll-title" ref={heading} tabIndex={-1}>The latkes have spoken.</h2>
       <p className="result-tally">
-        {tally.total.toLocaleString()} {tally.total === 1 ? 'ballot' : 'ballots'} counted. One latke is about 8%.
+        {tally.total.toLocaleString()} {tally.total === 1 ? 'ballot' : 'ballots'} counted. One latke is about 10%.
       </p>
       <div className="result-switcher" role="group" aria-label="Result to show">
         {questions.map((item, index) => (
