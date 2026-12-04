@@ -1,38 +1,29 @@
 export const questions = [
   {
-    id: 'oil',
-    topic: 'Greasiness',
-    title: 'How greasy?',
-    options: [
-      { label: 'Oil and all', description: 'A little shine is part of the charm.' },
-      { label: 'Blotted dry', description: 'Pass the paper towels.' },
-    ],
-  },
-  {
-    id: 'texture',
-    topic: 'Density',
-    title: 'How dense?',
-    options: [
-      { label: 'Lacy & light', description: 'Thin, crisp, and full of edges.' },
-      { label: 'Thick & hearty', description: 'A fluffy potato middle, please.' },
-    ],
-  },
-  {
     id: 'topping',
-    topic: 'Topping',
-    title: 'What goes on top?',
+    topic: 'Toppings',
+    title: 'Applesauce or sour cream?',
     options: [
-      { label: 'Sour cream', description: 'Cool, tangy, and generous.' },
-      { label: 'Applesauce', description: 'A spoonful of sweet.' },
+      { label: 'Applesauce', description: 'A spoonful of sweet.', artwork: 0 },
+      { label: 'Sour cream', description: 'Cool, tangy, and generous.', artwork: 1 },
     ],
   },
   {
-    id: 'onion',
-    topic: 'Onion',
-    title: 'Onion in the mix?',
+    id: 'thickness',
+    topic: 'Thickness',
+    title: 'How thick should a latke be?',
     options: [
-      { label: 'Bring on the onion', description: 'Give it that extra savory bite.' },
-      { label: 'Just the potato', description: 'Let the spuds do the talking.' },
+      { label: 'Paper-thin and lacy', description: 'More crispy edges, please.', artwork: 2 },
+      { label: 'Thick and hearty', description: 'A substantial potato middle.', artwork: 3 },
+    ],
+  },
+  {
+    id: 'preparation',
+    topic: 'Potato prep',
+    title: 'How should the potatoes be prepared?',
+    options: [
+      { label: 'Coarsely shredded', description: 'Big, distinct strands.', artwork: 4 },
+      { label: 'Finely grated', description: 'A finer, more cohesive texture.', artwork: 5 },
     ],
   },
 ];

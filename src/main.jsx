@@ -14,13 +14,64 @@ function Icon({ type, size = 18 }) {
   const paths = {
     close: <path d="m6 6 12 12M18 6 6 18" />,
     next: <path d="M4 12h15m-6-6 6 6-6 6" />,
-    pointer: <><path d="m5 3 14 9-7 1-3 6z" /><path d="m13 15 3 5" /></>,
     check: <path d="m5 12 4 4 10-10" />,
+    share: <><path d="M12 16V3m-5 5 5-5 5 5M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6" /></>,
   };
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
     {paths[type]}
   </svg>;
+}
+
+function ShareLink() {
+  const [message, setMessage] = useState('');
+  const [manual, setManual] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const shareUrl = new URL(window.location.href);
+  shareUrl.search = '';
+  shareUrl.hash = '';
+  const url = shareUrl.toString();
+  async function share() {
+    if (sharing) return;
+    setSharing(true);
+    setMessage('');
+    setManual(false);
+    try {
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: 'Lotsa Latkes!', text: 'Vote on your favorite way to eat a latke.', url });
+          return;
+        } catch (error) {
+          if (error.name === 'AbortError') return;
+        }
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        setMessage('Copied!');
+        window.setTimeout(() => setMessage(''), 2000);
+      } catch {
+        setManual(true);
+        setMessage('Copy this link:');
+      }
+    } finally {
+      setSharing(false);
+    }
+  }
+  return <div className="site-share">
+    <button className="share-button" type="button" onClick={share} disabled={sharing}>
+      <Icon type="share" size={14} /> {message === 'Copied!' ? 'Copied!' : 'Share'}
+    </button>
+    <span role="status" aria-live="polite">{message !== 'Copied!' ? message : ''}</span>
+    {manual && <input aria-label="Share link" readOnly value={url} onFocus={(event) => event.target.select()} />}
+  </div>;
+}
+
+function LatkePreloader({ ready }) {
+  return <div className={`latke-preloader${ready ? ' is-ready' : ''}`} role="status" aria-live="polite" aria-hidden={ready}>
+    <img src={assetPath} alt="" />
+    <p>Warming up the skillet…</p>
+    <div className="latke-loader-track" aria-hidden="true"><span /></div>
+  </div>;
 }
 
 function useReducedMotion() {
@@ -35,7 +86,7 @@ function useReducedMotion() {
 }
 
 function ballotId() {
-  const key = 'lotsa-latkes-ballot';
+  const key = 'lotsa-latkes-ballot-v2';
   const id = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (symbol) => {
     const digit = crypto.getRandomValues(new Uint8Array(1))[0] & 15;
     return (symbol === 'x' ? digit : (digit & 3) | 8).toString(16);
@@ -51,10 +102,21 @@ function ballotId() {
 }
 
 function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch }) {
+  const [ready, setReady] = useState(false);
+  const [showPreloader, setShowPreloader] = useState(true);
+  const markReady = useCallback(() => setReady(true), []);
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      if (!ready) setReady(true);
+      setShowPreloader(false);
+    }, ready ? 400 : 8000);
+    return () => window.clearTimeout(timeout);
+  }, [ready]);
   return (
     <main className="hero" data-poll-open={pollOpen}>
       <LatkeScene key={batch} reduced={reduced} softened={pollOpen} debug={debug}
-        cameraSettings={camera} physics={physics} />
+        cameraSettings={camera} physics={physics} onReady={markReady} />
+      {showPreloader && <LatkePreloader ready={ready} />}
       {debug && <>
         <div className="debug-legend" role="status"><span>Render mesh</span> · <span className="physics-key">Physics cage</span> · <span className="velocity-key">Velocity</span> · <kbd>D</kbd></div>
         <div className="title-safe-guide" aria-hidden="true"><span>Title-safe boundary · bottom third</span></div>
@@ -66,31 +128,17 @@ function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch 
           <span>Lotsa Latkes!</span>
         </span>
       </header>
-      <svg className="title-filters" aria-hidden="true" width="0" height="0">
-        <defs>
-          <filter id="ragged-title" x="-5%" y="-18%" width="110%" height="136%">
-            <feTurbulence type="fractalNoise" baseFrequency=".055 .21" numOctaves="3" seed="31" result="noise" />
-            <feColorMatrix in="noise" type="matrix" values="1 0 0 0 0  0 .38 0 0 .31  0 0 1 0 0  0 0 0 1 0" result="roughness" />
-            <feDisplacementMap in="SourceGraphic" in2="roughness" scale="11" xChannelSelector="R" yChannelSelector="G" />
-          </filter>
-          <filter id="ragged-title-small" x="-6%" y="-16%" width="112%" height="132%">
-            <feTurbulence type="fractalNoise" baseFrequency=".075 .26" numOctaves="3" seed="31" result="noise" />
-            <feColorMatrix in="noise" type="matrix" values="1 0 0 0 0  0 .38 0 0 .31  0 0 1 0 0  0 0 0 1 0" result="roughness" />
-            <feDisplacementMap in="SourceGraphic" in2="roughness" scale="5.5" xChannelSelector="R" yChannelSelector="G" />
-          </filter>
-        </defs>
-      </svg>
+      <ShareLink />
+      <a className="creator-link" href="https://daveseidman.com" target="_blank" rel="noreferrer">
+        madebydave <span aria-hidden="true">↗</span>
+      </a>
       <div className="hero-copy">
-        <p className="kicker"><span aria-hidden="true">✦</span> The great Hanukkah latke poll <span aria-hidden="true">✦</span></p>
         <h1>Lotsa Latkes!</h1>
         <p className="lede">Everybody likes their latkes a little differently.<br className="desktop-break" /> How do you like yours?</p>
         <button className="button primary" type="button" aria-haspopup="dialog" onClick={onOpen}>
           {voted ? (deviceOnly ? 'See my ballot' : 'See the stacks') : 'Cast my vote'} <Icon type="next" size={17} />
         </button>
       </div>
-      {!reduced && <div className="play-hint"><Icon type="pointer" size={16} />
-        <span className="mouse-hint">Drag the latkes around</span><span className="touch-hint">Drag the latkes with your finger</span>
-      </div>}
     </main>
   );
 }
@@ -100,6 +148,8 @@ function VoteForm({ id, onSubmit, open }) {
   const [step, setStep] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [wipe, setWipe] = useState('');
+  const transitionTimer = useRef(null);
   const heading = useRef(null);
   const question = questions[step];
   const finished = step === questions.length - 1;
@@ -108,11 +158,24 @@ function VoteForm({ id, onSubmit, open }) {
     if (open) heading.current?.focus({ preventScroll: true });
   }, [open, step]);
 
+  useEffect(() => () => window.clearTimeout(transitionTimer.current), []);
+
+  function moveTo(nextStep) {
+    if (wipe) return;
+    setError('');
+    setWipe('is-out');
+    transitionTimer.current = window.setTimeout(() => {
+      setStep(nextStep);
+      setWipe('is-in');
+      transitionTimer.current = window.setTimeout(() => setWipe(''), 360);
+    }, 180);
+  }
+
   async function advance(event) {
     event.preventDefault();
-    if (busy || answers[question.id] === undefined) return;
+    if (busy || wipe || answers[question.id] === undefined) return;
     if (!finished) {
-      setStep(step + 1);
+      moveTo(step + 1);
       return;
     }
 
@@ -133,23 +196,27 @@ function VoteForm({ id, onSubmit, open }) {
   }
 
   return (
-    <form className="poll-content" onSubmit={advance}>
+    <form className={`poll-content question-wipe ${wipe}`} onSubmit={advance}>
       <p className="question-count">Question {step + 1} of {questions.length}</p>
       <h2 id="poll-title" ref={heading} tabIndex={-1}>{question.title}</h2>
       {deviceOnly && step === 0 && <p className="result-tally">This preview saves your ballot in this browser.</p>}
       <fieldset className="options" key={question.id} aria-labelledby="poll-title">
-        {question.options.map(({ label, description }, index) => (
+        {question.options.map(({ label, description, artwork }, index) => (
           <label className="option" key={label}>
             <input type="radio" name={question.id} value={index} required checked={answers[question.id] === index}
               onChange={() => setAnswers((current) => ({ ...current, [question.id]: index }))} />
-            <span className="radio-mark" />
+            <span className="radio-mark" aria-hidden="true" />
+            <span className="option-art" aria-hidden="true" style={{
+              backgroundPosition: `${(artwork % 3) * 50}% ${Math.floor(artwork / 3) * 100}%`,
+              backgroundImage: `url(${import.meta.env.BASE_URL}poll-choices.webp)`,
+            }} />
             <span><strong>{label}</strong><small>{description}</small></span>
           </label>
         ))}
       </fieldset>
       <div className="form-actions">
         {step > 0 && <button type="button" className="button secondary" disabled={busy}
-          onClick={() => { setError(''); setStep(step - 1); }}>Back</button>}
+          onClick={() => moveTo(step - 1)}>Back</button>}
         <button className="button primary" type="submit" disabled={busy || answers[question.id] === undefined}>
           {busy ? 'Counting your ballot…' : finished ? 'Submit my ballot' : 'Continue'}
           <Icon type={finished ? 'check' : 'next'} size={17} />
@@ -171,7 +238,8 @@ function ResultCard({ question, counts, total, reduced }) {
         <div className="chart-grid" aria-hidden="true" />
         <LatkeScene stacks={stacks} reduced={reduced} />
       </div>
-      <ul className="chart-labels">
+      <ul className={`chart-labels${question.options.length > 3 ? ' many-options' : ''}`}
+        style={{ '--option-count': question.options.length }}>
         {question.options.map((option, index) => (
           <li key={option.label}>
             <strong>{label(percentages[index])}</strong>
@@ -271,6 +339,7 @@ function App() {
 
   useEffect(() => {
     function shortcuts(event) {
+      if (!import.meta.env.DEV) return;
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === 'F1') {
         event.preventDefault();

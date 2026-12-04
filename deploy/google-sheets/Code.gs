@@ -1,12 +1,14 @@
-const QUESTIONS = ['oil', 'texture', 'topping', 'onion'];
+const QUESTIONS = ['topping', 'thickness', 'preparation'];
 const BALLOT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const TAB = 'Ballots';
+const TAB = 'Ballots v3';
+const FINGERPRINT = /^[0-9a-f]{64}$/;
 
 function setup() {
-  const spreadsheet = spreadsheet_();
+  const spreadsheet = SpreadsheetApp.getActiveSpreadsheet() || spreadsheet_();
+  PropertiesService.getScriptProperties().setProperty('BALLOTS_SHEET_ID', spreadsheet.getId());
   const sheet = spreadsheet.getSheetByName(TAB) || spreadsheet.insertSheet(TAB);
   if (sheet.getLastRow() === 0) {
-    sheet.appendRow(['ballot_id', ...QUESTIONS]);
+    sheet.appendRow(['ballot_fingerprint', ...QUESTIONS]);
     sheet.setFrozenRows(1);
   }
   return spreadsheet.getUrl();
@@ -20,7 +22,11 @@ function spreadsheet_() {
 
 function ballotSheet_() {
   const sheet = spreadsheet_().getSheetByName(TAB);
-  if (!sheet) throw new Error('Run setup once before deploying.');
+  const headers = ['ballot_fingerprint', ...QUESTIONS];
+  if (!sheet || sheet.getLastRow() === 0 ||
+      sheet.getRange(1, 1, 1, headers.length).getValues()[0].some((value, i) => value !== headers[i])) {
+    throw new Error('Run setup once before deploying and keep the ballot headers intact.');
+  }
   return sheet;
 }
 
@@ -31,10 +37,17 @@ function readRows_(sheet) {
 
 function tally_(rows, id) {
   const counts = Object.fromEntries(QUESTIONS.map((key) => [key, [0, 0]]));
-  for (const row of rows) {
+  const valid = rows.filter((row) => FINGERPRINT.test(row[0]) &&
+    QUESTIONS.every((_, i) => row[i + 1] === 0 || row[i + 1] === 1));
+  for (const row of valid) {
     QUESTIONS.forEach((key, i) => counts[key][row[i + 1]]++);
   }
-  return { total: rows.length, voted: rows.some((row) => row[0] === id), counts };
+  return { total: valid.length, voted: valid.some((row) => row[0] === id), counts };
+}
+
+function fingerprint_(id) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, id.toLowerCase())
+    .map((byte) => (byte & 255).toString(16).padStart(2, '0')).join('');
 }
 
 function json_(body) {
@@ -44,7 +57,7 @@ function json_(body) {
 function doGet(event) {
   try {
     const ballot = event.parameter.ballot || '';
-    const id = BALLOT_ID.test(ballot) ? ballot.toLowerCase() : null;
+    const id = BALLOT_ID.test(ballot) ? fingerprint_(ballot) : null;
     return json_(tally_(readRows_(ballotSheet_()), id));
   } catch (error) {
     console.error(error.message);
@@ -62,10 +75,10 @@ function doPost(event) {
   }
   if (typeof ballot?.id !== 'string' || !BALLOT_ID.test(ballot.id) ||
       !QUESTIONS.every((key) => ballot.answers?.[key] === 0 || ballot.answers?.[key] === 1)) {
-    return json_({ error: 'Choose one answer for all four questions.' });
+    return json_({ error: 'Choose one answer for every question.' });
   }
 
-  const id = ballot.id.toLowerCase();
+  const id = fingerprint_(ballot.id);
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(5000);

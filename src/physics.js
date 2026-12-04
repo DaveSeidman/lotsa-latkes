@@ -10,9 +10,10 @@ export const worldWidth = 12;
 export const heroLatkeCount = 32;
 const tau = Math.PI * 2;
 export const defaultPhysics = {
-  gravity: 17, restitution: 0.04, friction: 0.49, airDrag: 0.975, flexibility: 1,
-  stringStiffness: 58, stringDamping: 14,
-  tension: 1.24, spinTransfer: 0.26, spinDamping: 0.942, crumbliness: 1.28,
+  solverPasses: 4, renderScale: 0.85,
+  gravity: 14.5, restitution: 0.22, friction: 0.67, airDrag: 0.99, flexibility: 1.35,
+  stringStiffness: 290, stringDamping: 34,
+  tension: 0.7, spinTransfer: 0, spinDamping: 0.89, crumbliness: 1.68,
 };
 const reboundThreshold = 0.038;
 const directions = Array.from({ length: sides }, (_, i) => {
@@ -87,7 +88,7 @@ function makeBody(x, y, rx, thickness, random, lane) {
   const depth = stack ? 0 : (random() - 0.56) * 2.58;
   const orientation = stack ? new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2 + (random() - 0.5) * 0.09)
     : randomOrientation(random);
-  const angularVelocity = stack ? new Vector3() : new Vector3(random() - 0.5, random() - 0.5, random() - 0.5).multiplyScalar(3.8);
+  const angularVelocity = stack ? new Vector3() : new Vector3(random() - 0.5, random() - 0.5, random() - 0.5).multiplyScalar(0.72);
   const hub = point(x, y, depth);
   const basis = { x: [0, 0, 0], y: [0, 0, 0], normal: [0, 0, 0] };
   readBasis({ orientation, basis });
@@ -110,6 +111,24 @@ function makeBody(x, y, rx, thickness, random, lane) {
   }));
   const poles = [cagePoint(0, 0, poleHeight, -1), cagePoint(0, 0, -poleHeight, -1)];
   const shell = [...ring, ...shoulders[0], ...shoulders[1], ...poles];
+  const gridSize = 6;
+  const grid = Array.from({ length: gridSize * gridSize }, (_, index) => {
+    const column = index % gridSize;
+    const row = Math.floor(index / gridSize);
+    let u = column / (gridSize - 1) * 2 - 1;
+    let v = row / (gridSize - 1) * 2 - 1;
+    const radius = Math.hypot(u, v);
+    if (radius > 0.94) {
+      u *= 0.94 / radius;
+      v *= 0.94 / radius;
+    }
+    return point(
+      x + rx * (u * basis.x[0] + v * basis.y[0]),
+      y + rx * (u * basis.x[1] + v * basis.y[1]),
+      depth + rx * (u * basis.x[2] + v * basis.y[2]),
+    );
+  });
+  const rotatingPoints = [...shell, ...grid];
   const connections = [];
   function connect(a, b, stiffness) {
     connections.push({
@@ -118,31 +137,62 @@ function makeBody(x, y, rx, thickness, random, lane) {
     });
   }
   for (let i = 0; i < sides; i++) {
-    connect(hub, ring[i], stack ? 0.44 : 0.27);
-    connect(ring[i], ring[(i + 1) % sides], stack ? 0.65 : 0.51);
-    connect(ring[i], ring[(i + 4) % sides], stack ? 0.38 : 0.25);
+    connect(hub, ring[i], stack ? 0.44 : 0.21);
+    connect(ring[i], ring[(i + 1) % sides], stack ? 0.65 : 0.36);
+    connect(ring[i], ring[(i + 4) % sides], stack ? 0.38 : 0.17);
   }
   for (let i = 0; i < shoulderSides; i++) {
     const sector = i * (sides / shoulderSides);
     const next = (i + 1) % shoulderSides;
     for (let faceIndex = 0; faceIndex < 2; faceIndex++) {
       const shoulder = shoulders[faceIndex][i];
-      connect(shoulder, shoulders[faceIndex][next], 0.43);
-      connect(shoulder, ring[sector], 0.31);
-      connect(shoulder, ring[(sector + sides - 1) % sides], 0.24);
-      connect(shoulder, ring[(sector + 1) % sides], 0.24);
-      connect(poles[faceIndex], shoulder, 0.34);
+      connect(shoulder, shoulders[faceIndex][next], 0.34);
+      connect(shoulder, ring[sector], 0.24);
+      connect(shoulder, ring[(sector + sides - 1) % sides], 0.18);
+      connect(shoulder, ring[(sector + 1) % sides], 0.18);
+      connect(poles[faceIndex], shoulder, 0.26);
     }
-    connect(shoulders[0][i], shoulders[1][i], 0.30);
+    connect(shoulders[0][i], shoulders[1][i], 0.23);
   }
-  connect(poles[0], poles[1], 0.34);
-  connect(hub, poles[0], 0.22);
-  connect(hub, poles[1], 0.22);
+  connect(poles[0], poles[1], 0.27);
+  connect(hub, poles[0], 0.18);
+  connect(hub, poles[1], 0.18);
+  // A 6 × 6 × 1 soft lattice provides a low-resolution deformer under the detailed shell.
+  for (let row = 0; row < gridSize; row++) {
+    for (let column = 0; column < gridSize; column++) {
+      const index = row * gridSize + column;
+      const node = grid[index];
+      if (column < gridSize - 1) connect(node, grid[index + 1], 0.36);
+      if (row < gridSize - 1) connect(node, grid[index + gridSize], 0.36);
+      if (column < gridSize - 1 && row < gridSize - 1) {
+        connect(node, grid[index + gridSize + 1], 0.14);
+        connect(grid[index + 1], grid[index + gridSize], 0.14);
+      }
+      if (column < gridSize - 2) connect(node, grid[index + 2], 0.10);
+      if (row < gridSize - 2) connect(node, grid[index + 2 * gridSize], 0.10);
+    }
+  }
+  for (const surfacePoint of shell) {
+    let nearest = grid[0];
+    let distance = Infinity;
+    for (const node of grid) {
+      const dx = node.x - surfacePoint.x;
+      const dy = node.y - surfacePoint.y;
+      const dz = node.z - surfacePoint.z;
+      const nextDistance = dx * dx + dy * dy + dz * dz;
+      if (nextDistance < distance) {
+        distance = nextDistance;
+        nearest = node;
+      }
+    }
+    connect(surfacePoint, nearest, 0.12);
+  }
   return {
-    hub, ring, shoulders, poles, shell, connections, rx, lane, depth, thickness, active: false, touching: false,
+    hub, ring, shoulders, poles, shell, grid, rotatingPoints, connections, rx, lane, depth, thickness, active: false, touching: false,
     orientation, angularVelocity, pendingSpin: new Vector3(), basis, flex: new Float32Array(sides),
     contactLoad: 0, volumeGradient: new Float64Array(shell.length * 3), restVolume: cageVolume(shell, hub),
-    points: [hub, ...shell], textureAngle: random() * tau, shade: 0.84 + random() * 0.16,
+    points: [hub, ...rotatingPoints], textureAngle: random() * tau, shade: 0.84 + random() * 0.16,
+    burn: 0.16 + random() * 0.72,
     onFloor: false, hasSupport: false, supportX: 0, supportZ: 0,
     restNormal: new Vector3(0, 1, 0),
     edgeUnevenness: [(random() - 0.5) * 0.19, (random() - 0.5) * 0.16],
@@ -161,13 +211,14 @@ export function makeWorld(height, stacks, seed = 73, settings = defaultPhysics) 
   const bodies = [];
   const sizeScale = stacks ? 1 : heroScale(height);
   if (stacks) {
+    const laneSpan = Math.min(9, 3 + stacks.length * 1.5);
+    const radius = Math.min(2.08, 6.5 / (stacks.length + 1));
     stacks.forEach((count, column) => {
-      const lane = column === 0 ? -3 : 3;
-      const rx = 2.08;
+      const lane = stacks.length === 1 ? 0 : -laneSpan / 2 + column * laneSpan / (stacks.length - 1);
       const thickness = Math.min(0.85, Math.max(0.095, (height - 0.55) / 16.4));
       for (let i = 0; i < count; i++) {
         bodies.push(makeBody(lane + (random() - 0.5) * 0.23, height / 2 + 0.6 + i * 0.57,
-          rx * (0.9 + random() * 0.09), thickness, random, lane));
+          radius * (0.9 + random() * 0.09), thickness, random, lane));
       }
     });
   } else {
@@ -219,44 +270,6 @@ function flexEdge(body, index, amount, flexibility) {
   }
 }
 
-function nudge(body, pointer, world) {
-  const scale = pointer.cameraZ ? 1 - body.hub.z / pointer.cameraZ : 1;
-  const x = pointer.x + (pointer.depthX || 0) * body.hub.z;
-  const y = pointer.y + (pointer.depthY || 0) * body.hub.z;
-  const dx = pointer.dx * scale;
-  const dy = pointer.dy * scale;
-  const speed = Math.hypot(dx, dy);
-  if (speed < 0.002) return;
-  let closest = 0;
-  let distance = Infinity;
-  for (let i = 0; i < sides; i++) {
-    const edge = body.ring[i];
-    const d = Math.hypot(edge.x - x, edge.y - y);
-    if (edge.chip < 0.075 && d < distance) {
-      distance = d;
-      closest = i;
-    }
-  }
-  const silhouette = contactEdge(body, 0, y > body.hub.y ? 1 : -1).support;
-  const inside = ((body.hub.x - x) / body.rx) ** 2 + ((body.hub.y - y) / Math.max(0.1, silhouette)) ** 2 < 1;
-  if (distance > 0.43 && !inside) return;
-  const gain = Math.min(0.042 / speed, 0.19);
-  for (const p of body.points) {
-    const influence = 0.27 + 0.7 * Math.max(0, 1 - Math.hypot(p.x - x, p.y - y) / 1.2);
-    p.px -= dx * gain * influence;
-    p.py -= dy * gain * influence;
-    p.pz -= Math.min(speed, 0.26) * 0.045 * influence;
-  }
-  if (distance < 0.33) {
-    const sign = body.basis.normal[1] >= 0 ? 1 : -1;
-    flexEdge(body, closest, sign * Math.min(0.16, speed * 1.26) * (1 - distance / 0.42), world.settings.flexibility);
-  }
-  if (distance < 0.33 && speed > 0.164 / world.settings.crumbliness) {
-    const impulse = Math.min(0.24, speed) / speed * 4.4;
-    crack(body, closest, dx * impulse, dy * impulse, world);
-  }
-}
-
 function projectConnections(body, tension) {
   for (const link of body.connections) {
     const { a, b, length, compliance } = link;
@@ -274,7 +287,7 @@ function projectConnections(body, tension) {
     const x = dx * factor;
     const y = dy * factor;
     const z = dz * factor;
-    const damping = 0.84;
+    const damping = 0.95;
     a.x += x;
     a.y += y;
     a.z += z;
@@ -334,7 +347,7 @@ function restoreVolume(body, tension) {
   if (Math.abs(error) < restVolume * 0.012) return;
   let strength = 0;
   for (const value of volumeGradient) strength += value * value;
-  const correction = clamp(error, -restVolume * 0.21, restVolume * 0.21)
+  const correction = clamp(error, -restVolume * 0.15, restVolume * 0.15)
     / Math.max(0.0001, strength * (1 + 1.15 / tension));
   for (let i = 0; i < shell.length; i++) {
     const p = shell[i];
@@ -344,9 +357,9 @@ function restoreVolume(body, tension) {
     p.x += x;
     p.y += y;
     p.z += z;
-    p.px += x * 0.89;
-    p.py += y * 0.89;
-    p.pz += z * 0.89;
+    p.px += x * 0.96;
+    p.py += y * 0.96;
+    p.pz += z * 0.96;
   }
 }
 
@@ -379,7 +392,10 @@ function shiftContact(p, dx, dy) {
 
 function separate(body, { index, point: contact }, dx, dy) {
   for (const p of body.points) {
-    shiftContact(p, dx * 0.88, dy * 0.88);
+    const distance = Math.hypot(p.x - contact.x, p.y - contact.y, p.z - contact.z);
+    const local = Math.max(0, 1 - distance / (body.rx * 1.05));
+    const weight = 0.18 + 0.82 * local * local;
+    shiftContact(p, dx * weight, dy * weight);
   }
   if (index < 0) {
     shiftContact(contact, dx * 0.34, dy * 0.34);
@@ -558,7 +574,7 @@ function settleBounds(body, world, impactAllowed = false) {
 }
 
 function rotateBody(body, spinDamping) {
-  const { angularVelocity, pendingSpin, orientation, hub, shell } = body;
+  const { angularVelocity, pendingSpin, orientation, hub, rotatingPoints } = body;
   angularVelocity.addScaledVector(pendingSpin, 0.24);
   pendingSpin.multiplyScalar(0.76);
   if (body.contactLoad > 0.002) {
@@ -578,7 +594,7 @@ function rotateBody(body, spinDamping) {
     angularVelocity.multiplyScalar(1 - (1 - spinDamping) * body.contactLoad)
       .addScaledVector(tiltAxis, 20 * stepTime * body.contactLoad);
   } else {
-    angularVelocity.multiplyScalar(0.9985);
+    angularVelocity.multiplyScalar(0.9915);
   }
   const speed = angularVelocity.length();
   if (speed < 0.0001) return;
@@ -586,7 +602,7 @@ function rotateBody(body, spinDamping) {
   spinStep.setFromAxisAngle(angularAxis, speed * stepTime);
   orientation.premultiply(spinStep).normalize();
   readBasis(body);
-  for (const p of shell) {
+  for (const p of rotatingPoints) {
     offset.set(p.x - hub.x, p.y - hub.y, p.z - hub.z).applyQuaternion(spinStep);
     p.x = hub.x + offset.x;
     p.y = hub.y + offset.y;
@@ -617,11 +633,11 @@ function limitBending(body, flexibility) {
     const tangent = py * u - px * v;
     const lift = dx * nx + dy * ny + dz * nz;
     // Adjacent sectors can curl out of plane while a narrow radial bound keeps them from crossing.
-    const radius = clamp(radial, rx * 0.73, rx * 1.1);
+    const radius = clamp(radial, rx * 0.61, rx * 1.2);
     const radialCorrection = radius - radial;
-    const tangentLimit = radius * 0.115;
+    const tangentLimit = radius * 0.18;
     const tangentCorrection = clamp(tangent, -tangentLimit, tangentLimit) - tangent;
-    const curl = body.lane !== undefined ? thickness * 0.2 : rx * 0.22 * flexibility;
+    const curl = body.lane !== undefined ? thickness * 0.2 : rx * 0.28 * flexibility;
     const liftCorrection = clamp(lift, -curl, curl) - lift;
     const cx = radialCorrection * u - tangentCorrection * v;
     const cy = radialCorrection * v + tangentCorrection * u;
@@ -651,8 +667,8 @@ function limitShell(body, flexibility) {
       const dz = p.z - (hub.z + radial * (rim.z - hub.z));
       const localHeight = dx * nx + dy * ny + dz * nz;
       const base = thickness * (isPole ? poleHeight : shoulderHeight);
-      const min = base * Math.max(0.42, 0.83 - flexibility * 0.22);
-      const max = base * (1.17 + flexibility * 0.21);
+      const min = base * Math.max(0.3, 0.76 - flexibility * 0.22);
+      const max = base * (1.2 + flexibility * 0.24);
       const axial = clamp(localHeight * sign, min, max) * sign - localHeight;
       const px = dx - localHeight * nx;
       const py = dy - localHeight * ny;
@@ -670,35 +686,34 @@ function pullGrab(body, grab, { stringStiffness, stringDamping }) {
   const handle = grab.index < 0 ? body.hub : body.ring[grab.index];
   grab.followX ??= handle.x + grab.offsetX;
   grab.followY ??= handle.y + grab.offsetY;
-  grab.followX += (grab.x - grab.followX) * 0.32;
-  grab.followY += (grab.y - grab.followY) * 0.32;
+  grab.followX += (grab.x - grab.followX) * 0.58;
+  grab.followY += (grab.y - grab.followY) * 0.58;
   const dx = grab.followX - grab.offsetX - handle.x;
   const dy = grab.followY - grab.offsetY - handle.y;
   const vx = (handle.x - handle.px) / stepTime;
   const vy = (handle.y - handle.py) / stepTime;
-  let pullX = dx * stringStiffness - vx * stringDamping;
-  let pullY = dy * stringStiffness - vy * stringDamping;
+  // Near-critical damping lets the string ease into the pointer target instead of
+  // carrying the latke through it when the spring releases its stored energy.
+  const damping = Math.max(stringDamping, Math.sqrt(stringStiffness) * 2);
+  let pullX = dx * stringStiffness - vx * damping;
+  let pullY = dy * stringStiffness - vy * damping;
   const force = Math.hypot(pullX, pullY);
-  if (force > 25) {
-    pullX *= 25 / force;
-    pullY *= 25 / force;
+  if (force > 360) {
+    pullX *= 360 / force;
+    pullY *= 360 / force;
   }
-  // Share the tether load across the attachment and its nearest rim points. The
-  // soft-body links carry the pull inward while this symmetric load limits torque.
-  const attachments = grab.index < 0
-    ? [[handle, 1]]
-    : [
-      [body.ring[(grab.index + sides - 1) % sides], 0.2],
-      [handle, 0.6],
-      [body.ring[(grab.index + 1) % sides], 0.2],
-    ];
-  for (const [point, weight] of attachments) {
-    point.px -= pullX * weight * stepTime ** 2;
-    point.py -= pullY * weight * stepTime ** 2;
+  // Spread the center-tether force across the body so the lattice moves with it,
+  // rather than stretching away from a single pinned core point.
+  const stepForce = stepTime ** 2;
+  for (const point of body.points) {
+    point.px -= pullX * stepForce * 0.9;
+    point.py -= pullY * stepForce * 0.9;
   }
+  handle.px -= pullX * stepForce * 0.1;
+  handle.py -= pullY * stepForce * 0.1;
 }
 
-function integrate(body, world, pointer, grab) {
+function integrate(body, world, grab) {
   const { floor, height, settings } = world;
   body.cooldown -= stepTime;
   const held = grab?.body === body;
@@ -707,7 +722,6 @@ function integrate(body, world, pointer, grab) {
     body.angularVelocity.multiplyScalar(0.98);
     body.pendingSpin.multiplyScalar(0.3);
   }
-  else if (pointer && body.active && !world.stack) nudge(body, pointer, world);
   if (body.lane !== undefined) {
     const force = (body.lane - body.hub.x) * 0.012;
     for (const p of body.points) p.px -= force;
@@ -731,7 +745,8 @@ function integrate(body, world, pointer, grab) {
   }
   const airX = world.stack ? 0.86 : settings.airDrag - 0.028;
   const dragX = held ? 0.95 : airX + (0.80 - airX) * body.contactLoad;
-  const dragY = held ? 0.956 : settings.airDrag + (0.83 - settings.airDrag) * body.contactLoad;
+  const floorContact = body.onFloor ? body.contactLoad : 0;
+  const dragY = held ? 0.994 : settings.airDrag + (0.83 - settings.airDrag) * floorContact;
   body.touching = body.onFloor = body.hasSupport = false;
   for (const p of body.points) {
     if (Math.abs(p.dent) > 0.00003) {
@@ -742,7 +757,8 @@ function integrate(body, world, pointer, grab) {
       p.dent *= 0.91;
     }
     const vx = (p.x - p.px) * dragX;
-    const vy = clamp((p.y - p.py) * dragY, -0.083, held ? 0.115 : 0.027);
+    const velocityY = (p.y - p.py) * dragY;
+    const vy = held ? clamp(velocityY, -0.24, 0.24) : velocityY;
     const vz = (p.z - p.pz) * 0.84;
     p.pz = p.z;
     p.px = p.x;
@@ -778,7 +794,7 @@ function scaleCage(body, ratio) {
   body.thickness *= ratio;
   body.restVolume *= ratio ** 3;
   body.inverseMass /= ratio ** 3;
-  for (const p of body.shell) {
+  for (const p of body.rotatingPoints) {
     p.x = hub.x + (p.x - hub.x) * ratio;
     p.y = hub.y + (p.y - hub.y) * ratio;
     p.z = hub.z + (p.z - hub.z) * ratio;
@@ -831,27 +847,36 @@ export function resizeWorld(world, height, widthRatio, grab) {
   }
 }
 
-export function stepWorld(world, pointer, grab) {
+export function stepWorld(world, grab) {
   const { bodies } = world;
-  const contacts = [];
+  const contacts = world.contactBuffer ??= [];
+  contacts.length = 0;
   for (const body of bodies) {
     for (const link of body.connections) link.impulse = 0;
-    integrate(body, world, pointer, grab);
+    integrate(body, world, grab);
     settleBounds(body, world, true);
   }
-  for (let pass = 0; pass < 5; pass++) {
+  const candidates = world.collisionCandidates ??= [];
+  candidates.length = 0;
+  for (let i = 0; i < bodies.length; i++) {
+    const a = bodies[i];
+    for (let j = i + 1; j < bodies.length; j++) {
+      const b = bodies[j];
+      const margin = a.rx + b.rx + 0.55;
+      if (Math.abs(a.hub.x - b.hub.x) < margin && Math.abs(a.hub.y - b.hub.y) < margin) candidates.push(a, b);
+    }
+  }
+  const passes = world.settings.solverPasses;
+  for (let pass = 0; pass < passes; pass++) {
     for (const body of bodies) {
       projectConnections(body, world.settings.tension);
-      if (pass === 2) restoreVolume(body, world.settings.tension);
+      if (pass === Math.min(2, passes - 1)) restoreVolume(body, world.settings.tension);
       limitBending(body, world.settings.flexibility);
       limitShell(body, world.settings.flexibility);
       settleBounds(body, world);
     }
-    for (let i = 0; i < bodies.length; i++) {
-      const a = bodies[i];
-      for (let j = i + 1; j < bodies.length; j++) {
-        collide(a, bodies[j], pass === 0 ? contacts : null);
-      }
+    for (let pair = 0; pair < candidates.length; pair += 2) {
+      collide(candidates[pair], candidates[pair + 1], pass === 0 ? contacts : null);
     }
   }
   for (const body of bodies) {

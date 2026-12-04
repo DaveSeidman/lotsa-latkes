@@ -1,6 +1,8 @@
 # Lotsa Latkes!
 
-An interactive Hanukkah poll built with Vite, React, and React Three Fiber. Thirty-two 3D latkes rain into a pile, flex a little on impact, and shed potato shreds when swiped. The poll floats over a lightly blurred hero and presents four questions, one at a time. The same overlay shows shared results.
+An interactive Hanukkah poll built with Vite, React, and React Three Fiber. Thirty-two 3D latkes rain into a pile, flex a little on impact, and shed potato shreds when swiped. The poll floats over a lightly blurred hero and presents three two-choice questions, one at a time. The same overlay shows shared results.
+
+The scene uses the [Kiara Interior HDRI from Poly Haven](https://polyhaven.com/a/kiara_interior), released under CC0.
 
 ## Run locally
 
@@ -13,7 +15,7 @@ npm run dev
 
 Open http://127.0.0.1:5173. To run the production build locally, use `npm run build` followed by `npm start` and open http://127.0.0.1:4173.
 
-Ballots are stored in `data/poll.sqlite` by default. Set `LATKES_DB` to use a different SQLite file. All visitors to the same server share its tally. Ballots use a browser-local ID so retrying a submission counts once. The server starts with an empty tally.
+Ballots are stored in `data/poll.sqlite` by default. Set `LATKES_DB` to use a different SQLite file. All visitors to the same server share its tally. Ballots use a browser-local ID so retrying a submission counts once. The three-question edition starts a fresh tally and keeps earlier ballots in their original table.
 
 ## GitHub Pages
 
@@ -28,7 +30,7 @@ Without a shared endpoint, the Pages build saves a single ballot in the visitor'
 
 - Drag a latke with the mouse or a finger. It falls back into the pile when released. Resizing moves the floor and nudges the existing pile without starting a new drop.
 - Press **D** to toggle the render wireframes, physics constraints, velocity arrows, grab line, and title-safe guide. The settled pile targets roughly the bottom third of the viewport.
-- Press **F1** to show Leva, or open `/?controls=1` with the panel already visible. Camera and depth-of-field sliders update the render live. Physics sliders adjust gravity, restitution, friction, air drag, flexibility, inner tension, grab strength, spin transfer and damping, and crumbliness. Use **Drop a fresh batch** inside the panel to test settings from the start of the rain.
+- Press **F1** to show Leva, or open `/?controls=1` with the panel already visible. Camera and depth-of-field sliders update the render live. Physics sliders adjust gravity, restitution, friction, air drag, flexibility, inner tension, grab strength, spin transfer and damping, and crumbliness. Lower **Render resolution** to reduce GPU work. **Solver passes** trades contact accuracy for CPU time and updates live. Use **Drop a fresh batch** inside the panel to test settings from the start of the rain.
 
 ## Graphics
 

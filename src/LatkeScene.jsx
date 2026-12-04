@@ -1,18 +1,23 @@
-import { Component, Suspense, useLayoutEffect, useRef } from 'react';
+import { Component, Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
+import { PerformanceMonitor } from '@react-three/drei';
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, Color, DynamicDrawUsage, Group,
-  LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, PCFShadowMap, Plane, PlaneGeometry, Raycaster, ShadowMaterial, Sphere, SRGBColorSpace,
+  BufferAttribute, BufferGeometry, CanvasTexture, Color, DynamicDrawUsage, EquirectangularReflectionMapping, Group,
+  InstancedMesh, LinearFilter, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PCFShadowMap,
+  Plane, PlaneGeometry, Raycaster, ShadowMaterial, Sphere, SphereGeometry, SRGBColorSpace, TorusGeometry,
   TextureLoader, Vector2, Vector3,
 } from 'three';
-import { defaultPhysics, makeWorld, poleHeight, resizeWorld, shoulderHeight, shoulderRadius, shoulderSides, sides, stepTime, stepWorld, worldWidth } from './physics';
+import { defaultPhysics, makeWorld, poleHeight, randomSource, resizeWorld, shoulderHeight, shoulderRadius, shoulderSides, sides, stepTime, stepWorld, worldWidth } from './physics';
 import { makeCrumbMesh, makePotatoShreds, posePotatoShreds } from './potatoShreds';
 import { HeroLens } from './HeroLens';
 import { makeLatkeDebug } from './LatkeDebug';
 import { defaultCamera } from './LatkeControls';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 const tau = Math.PI * 2;
+const bubbleNormalAxis = new Vector3(0, 0, 1);
 const texturePath = import.meta.env.BASE_URL + 'latke.webp';
+const environmentPath = import.meta.env.BASE_URL + 'kiara-interior.hdr';
 const rimSegments = sides * 3;
 const stackScale = 12;
 const profile = [
@@ -22,7 +27,53 @@ const profile = [
 ];
 const last = 1 + profile.length * rimSegments;
 
-function makeSkin() {
+function makeCyclorama(floor, height) {
+  const width = 36;
+  const radius = 3;
+  const curveStart = -10.5;
+  const path = [{ y: floor, z: 14 }, { y: floor, z: curveStart }];
+  for (let i = 1; i <= 24; i++) {
+    const angle = i / 24 * Math.PI * 0.5;
+    path.push({ y: floor + radius * (1 - Math.cos(angle)), z: curveStart - radius * Math.sin(angle) });
+  }
+  path.push({ y: floor + radius + height + 12, z: curveStart - radius });
+
+  const geometry = new BufferGeometry();
+  const positions = [];
+  const colors = [];
+  const indices = [];
+  const front = new Color('#f7f6f2');
+  const back = new Color('#d8cdbd');
+  path.forEach(({ y, z }, row) => {
+    const gradient = row === 0 ? 0 : row === 1 ? 0.34
+      : 0.34 + ((row - 1) / (path.length - 2)) * 0.66;
+    const shade = front.clone().lerp(back, gradient);
+    positions.push(-width / 2, y, z, width / 2, y, z);
+    colors.push(shade.r, shade.g, shade.b, shade.r, shade.g, shade.b);
+    if (row === 0) return;
+    const a = (row - 1) * 2;
+    const b = a + 1;
+    const c = row * 2;
+    const d = c + 1;
+    indices.push(a, b, c, b, d, c);
+  });
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+  geometry.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const backdrop = new Mesh(geometry, new MeshBasicMaterial({ vertexColors: true }));
+  const shadowCatcher = new Mesh(new PlaneGeometry(width, 14 - curveStart), new ShadowMaterial({
+    color: '#443a30', opacity: 0.52, depthWrite: false,
+  }));
+  shadowCatcher.position.set(0, floor + 0.012, (14 + curveStart) * 0.5);
+  shadowCatcher.rotation.x = -Math.PI / 2;
+  shadowCatcher.receiveShadow = true;
+  const stage = new Group();
+  stage.add(backdrop, shadowCatcher);
+  return stage;
+}
+
+function makeSkin(burn) {
   const geometry = new BufferGeometry();
   const indexes = [];
   const colors = new Float32Array((last + 1) * 3);
@@ -37,7 +88,9 @@ function makeSkin() {
     for (let i = 0; i < rimSegments; i++) {
       const a = 1 + ring * rimSegments + i;
       const shade = profile[ring][2] * (0.955 + 0.045 * Math.cos(i * 4.13 + ring * 1.7));
-      colors.set([shade, shade, shade], a * 3);
+      const edge = Math.max(0, Math.min(1, (profile[ring][0] - 0.74) / 0.26)) ** 1.35;
+      const char = edge * burn;
+      colors.set([shade * (1 - char * 0.2), shade * (1 - char * 0.45), shade * (1 - char * 0.62)], a * 3);
       if (!ring) continue;
       const b = 1 + ring * rimSegments + (i + 1) % rimSegments;
       indexes.push(a - rimSegments, a, b - rimSegments, b - rimSegments, a, b);
@@ -90,8 +143,8 @@ function makeShadowTexture() {
   return map;
 }
 
-function makeVisual(body, map, shadowTexture, shadowGeometry, contour, seed, detail) {
-  const geometry = makeSkin();
+function makeVisual(body, map, shadowTexture, shadowGeometry, bubbleGeometry, bubbleMaterial, contour, seed, detail) {
+  const geometry = makeSkin(body.burn);
   geometry.boundingSphere = new Sphere(new Vector3(), body.rx * 1.42 + body.thickness);
   const material = new MeshStandardMaterial({
     map, color: new Color(body.shade, body.shade, body.shade), roughness: 0.84, vertexColors: true,
@@ -110,7 +163,20 @@ function makeVisual(body, map, shadowTexture, shadowGeometry, contour, seed, det
     return { u: Math.cos(angle), v: Math.sin(angle), radius };
   });
   const shreds = makePotatoShreds(seed, detail);
-  return { mesh, shadow, shreds, crumbs: [], rim, normal: new Vector3(), radial: new Vector3(), tangent: new Vector3(), sectionNormal: new Vector3() };
+  const random = randomSource(seed ^ 0x6ac19f37);
+  const bubbleSpecs = Array.from({ length: Math.round(48 + detail * 48) }, () => {
+    const angle = random() * tau;
+    const radius = Math.sqrt(random()) * 0.92;
+    return { angle, radius, size: 0.009 + random() ** 2 * 0.017 };
+  });
+  const bubbles = new InstancedMesh(bubbleGeometry, bubbleMaterial, bubbleSpecs.length);
+  bubbles.frustumCulled = false;
+  return {
+    mesh, shadow, shreds, bubbles, bubbleSpecs, bubbleObject: new Object3D(),
+    bubbleA: new Vector3(), bubbleB: new Vector3(), bubbleC: new Vector3(), bubbleD: new Vector3(),
+    bubblePosition: new Vector3(), bubbleNormal: new Vector3(), crumbs: [], rim,
+    normal: new Vector3(), radial: new Vector3(), tangent: new Vector3(), sectionNormal: new Vector3(),
+  };
 }
 
 function measureSkin(body, shreds, normal) {
@@ -138,6 +204,16 @@ function measureSkin(body, shreds, normal) {
       lower + (scale(shoulders[1][next], nextRim, shoulderRadius, shoulderHeight, -1) - lower) * along,
     );
   }
+}
+
+function sampleSkinAttribute(attribute, lowerLayer, upperLayer, segment0, segment1, radialMix, angleMix, a, b, c, d, out) {
+  const low0 = lowerLayer < 0 ? 0 : 1 + lowerLayer * rimSegments + segment0;
+  const high0 = 1 + upperLayer * rimSegments + segment0;
+  const low1 = lowerLayer < 0 ? 0 : 1 + lowerLayer * rimSegments + segment1;
+  const high1 = 1 + upperLayer * rimSegments + segment1;
+  a.fromBufferAttribute(attribute, low0).lerp(b.fromBufferAttribute(attribute, high0), radialMix);
+  c.fromBufferAttribute(attribute, low1).lerp(d.fromBufferAttribute(attribute, high1), radialMix);
+  out.copy(a).lerp(c, angleMix);
 }
 
 function showSkin(body, visual, index, floor, stack) {
@@ -199,6 +275,31 @@ function showSkin(body, visual, index, floor, stack) {
   mesh.geometry.boundingSphere.radius = rx * 1.42 + thickness;
   mesh.position.set(hub.x, hub.y, hub.z);
   posePotatoShreds(visual.shreds, body, normal, mesh.position);
+  const { bubbles, bubbleSpecs, bubbleObject, bubbleA, bubbleB, bubbleC, bubbleD, bubblePosition, bubbleNormal } = visual;
+  const positions = mesh.geometry.attributes.position;
+  const normals = mesh.geometry.attributes.normal;
+  for (let i = 0; i < bubbleSpecs.length; i++) {
+    const spec = bubbleSpecs[i];
+    const upperLayer = Math.max(0, profile.findIndex(([width]) => width >= spec.radius));
+    const lowerLayer = upperLayer - 1;
+    const lowerWidth = lowerLayer < 0 ? 0 : profile[lowerLayer][0];
+    const radialMix = Math.max(0, Math.min(1, (spec.radius - lowerWidth) / (profile[upperLayer][0] - lowerWidth)));
+    const angleIndex = spec.angle / tau * rimSegments;
+    const segment0 = Math.floor(angleIndex) % rimSegments;
+    const segment1 = (segment0 + 1) % rimSegments;
+    const angleMix = angleIndex - Math.floor(angleIndex);
+    sampleSkinAttribute(positions, lowerLayer, upperLayer, segment0, segment1, radialMix, angleMix,
+      bubbleA, bubbleB, bubbleC, bubbleD, bubblePosition);
+    sampleSkinAttribute(normals, lowerLayer, upperLayer, segment0, segment1, radialMix, angleMix,
+      bubbleA, bubbleB, bubbleC, bubbleD, bubbleNormal);
+    bubbleNormal.normalize();
+    bubbleObject.position.copy(bubblePosition).add(hub).addScaledVector(bubbleNormal, spec.size * 0.38);
+    bubbleObject.quaternion.setFromUnitVectors(bubbleNormalAxis, bubbleNormal);
+    bubbleObject.scale.set(spec.size, spec.size, spec.size * 0.56);
+    bubbleObject.updateMatrix();
+    bubbles.setMatrixAt(i, bubbleObject.matrix);
+  }
+  bubbles.instanceMatrix.needsUpdate = true;
 
   const height = Math.max(0, hub.y - halfHeight - floor);
   const blur = Math.min(1, height / 7);
@@ -229,7 +330,7 @@ function newPose(body) {
     ring: body.ring.map((p) => ({ ...p })),
     shoulders: body.shoulders.map((ring) => ring.map((p) => ({ ...p }))),
     poles: body.poles.map((p) => ({ ...p })),
-    basis: { normal: [...body.basis.normal] },
+    basis: { x: [...body.basis.x], y: [...body.basis.y], normal: [...body.basis.normal] },
   };
 }
 
@@ -250,23 +351,38 @@ function mixPose(target, previous, current, alpha) {
       move(target.shoulders[i][j], previous.shoulders[i][j], current.shoulders[i][j]);
     }
   }
-  for (let i = 0; i < 3; i++) {
-    const from = previous.basis.normal[i];
-    target.basis.normal[i] = from + (current.basis.normal[i] - from) * alpha;
+  for (const axis of ['x', 'y', 'normal']) {
+    for (let i = 0; i < 3; i++) {
+      const from = previous.basis[axis][i];
+      target.basis[axis][i] = from + (current.basis[axis][i] - from) * alpha;
+    }
   }
   return target;
 }
 
-function World({ stacks, reduced, debug, cameraSettings, physics }) {
-  const { camera, size, gl, invalidate } = useThree();
-  const pointer = useRef(null);
+function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
+  const { camera, size, gl, scene, invalidate } = useThree();
   const grab = useRef(null);
   const physicsRef = useRef(physics);
   const dimensions = useRef(size);
   const simulation = useRef(null);
   const seed = useRef(Math.floor(Math.random() * 0x100000000));
   const map = useLoader(TextureLoader, texturePath);
+  const environment = useLoader(HDRLoader, environmentPath);
   const { fieldOfView, cameraHeight, downwardAngle } = cameraSettings;
+
+  useLayoutEffect(() => {
+    const previousEnvironment = scene.environment;
+    const previousIntensity = scene.environmentIntensity;
+    environment.mapping = EquirectangularReflectionMapping;
+    scene.environment = environment;
+    scene.environmentIntensity = 0.58;
+    invalidate();
+    return () => {
+      scene.environment = previousEnvironment;
+      scene.environmentIntensity = previousIntensity;
+    };
+  }, [environment, invalidate, scene]);
 
   useLayoutEffect(() => {
     physicsRef.current = physics;
@@ -334,52 +450,69 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
     const world = makeWorld(height, stacks, seed.current, physicsRef.current);
     const shadowTexture = makeShadowTexture();
     const shadowGeometry = new PlaneGeometry(1, 1);
+    const bubbleGeometry = new SphereGeometry(1, 8, 5);
+    const bubbleMaterial = new MeshPhysicalMaterial({
+      color: '#f5c66e', metalness: 0.01, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.025, envMapIntensity: 2.25,
+    });
+    const dragMarker = new Group();
+    const markerRing = new Mesh(new TorusGeometry(0.15, 0.026, 8, 28), new MeshBasicMaterial({
+      color: '#d58a24', depthTest: false, depthWrite: false,
+    }));
+    const markerCore = new Mesh(new SphereGeometry(0.052, 12, 8), new MeshBasicMaterial({
+      color: '#fff8e8', depthTest: false, depthWrite: false,
+    }));
+    markerRing.renderOrder = markerCore.renderOrder = 50;
+    dragMarker.add(markerRing, markerCore);
+    dragMarker.visible = false;
     const group = new Group();
+    group.add(dragMarker);
     const surface = makeSurface(map, gl);
     const heroDetail = Math.min(0.90, 0.45 + width / 2950);
     const visuals = world.bodies.map((body, index) => {
       const seed = 1463 + index * 7763 + (stacks ? 7047 : 0);
       const depthDetail = body.depth > 0.05 ? 1 : body.depth > -0.57 ? 0.82 : 0.67;
       const detail = stacks ? 0.38 : heroDetail * depthDetail;
-      const visual = makeVisual(body, surface.map, shadowTexture, shadowGeometry, surface.contour, seed, detail);
-      group.add(visual.shadow, visual.mesh, visual.shreds.mesh);
+      const visual = makeVisual(body, surface.map, shadowTexture, shadowGeometry, bubbleGeometry, bubbleMaterial, surface.contour, seed, detail);
+      group.add(visual.shadow, visual.mesh, visual.shreds.mesh, visual.bubbles);
       if (reduced) return visual;
       showSkin(body, visual, index, world.floor, world.stack);
       return visual;
     });
-    const warmup = reduced ? (stacks ? 950 : 1290) : stacks ? 0 : 39;
+    // Settle the result columns once, then render them as a still 3D pile.
+    // Live contact simulation can topple a narrow chart column after it lands.
+    const warmup = stacks ? 950 : reduced ? 1290 : 39;
     for (let i = 0; i < warmup; i++) stepWorld(world);
     const debugTools = stacks ? null : makeLatkeDebug(world.bodies, visuals);
-    const floorMesh = stacks ? null : new Mesh(new PlaneGeometry(36, 30), new ShadowMaterial({ color: '#3b2d25', opacity: 0.44, depthWrite: false }));
+    const floorMesh = stacks ? null : makeCyclorama(world.floor, height);
     if (floorMesh) {
-      floorMesh.position.y = world.floor - 0.02;
-      floorMesh.rotation.x = -Math.PI / 2;
-      floorMesh.receiveShadow = true;
       group.add(floorMesh, debugTools.group);
     }
     simulation.current = {
-      world, group, visuals, debugTools, floorMesh, debug: false,
+      world, group, visuals, debugTools, floorMesh, dragMarker, debug: false,
       previous: world.bodies.map(newPose),
       rendered: world.bodies.map(newPose),
-      debt: 0, remaining: Math.max(9, 6 + height / 4), dirty: true,
+      debt: 0, remaining: stacks ? 0 : Math.max(9, 6 + height / 4), dirty: true,
     };
     invalidate();
     return () => {
       simulation.current = null;
       const pointerId = grab.current?.id;
       grab.current = null;
-      pointer.current = null;
       delete gl.domElement.dataset.dragging;
       if (pointerId !== undefined && gl.domElement.hasPointerCapture(pointerId)) {
         gl.domElement.releasePointerCapture(pointerId);
       }
       debugTools?.dispose();
-      floorMesh?.geometry.dispose();
-      floorMesh?.material.dispose();
-      visuals.forEach(({ mesh, shadow, shreds, crumbs }) => {
+      floorMesh?.traverse((object) => {
+        object.geometry?.dispose();
+        if (Array.isArray(object.material)) object.material.forEach((material) => material.dispose());
+        else object.material?.dispose();
+      });
+      visuals.forEach(({ mesh, shadow, shreds, bubbles, crumbs }) => {
         mesh.geometry.dispose();
         mesh.material.dispose();
         shadow.material.dispose();
+        bubbles.dispose();
         shreds.mesh.geometry.dispose();
         shreds.mesh.material.dispose();
         shreds.mesh.customDepthMaterial.dispose();
@@ -388,6 +521,12 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       surface.map.dispose();
       shadowTexture.dispose();
       shadowGeometry.dispose();
+      bubbleGeometry.dispose();
+      bubbleMaterial.dispose();
+      markerRing.geometry.dispose();
+      markerRing.material.dispose();
+      markerCore.geometry.dispose();
+      markerCore.material.dispose();
     };
   }, [gl, invalidate, map, reduced, stacks]);
 
@@ -397,9 +536,8 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
     const raycaster = new Raycaster();
     const mouse = new Vector2();
     const plane = new Plane(new Vector3(0, 0, 1));
-    const hoverPlane = new Plane(new Vector3(0, 0, 1));
     const hitPoint = new Vector3();
-    let last = null;
+    let press = null;
     function aim(event) {
       const rect = canvas.getBoundingClientRect();
       mouse.set((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2);
@@ -422,14 +560,13 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       const index = -1;
       const handle = body.hub;
       plane.constant = -hit.point.z;
-      grab.current = {
-        body, index, id: event.pointerId, x: hit.point.x, y: hit.point.y,
+      press = {
+        body, index, id: event.pointerId, planeZ: hit.point.z,
+        startX: event.clientX, startY: event.clientY,
+        x: hit.point.x, y: hit.point.y,
         offsetX: hit.point.x - handle.x, offsetY: hit.point.y - handle.y,
       };
       canvas.setPointerCapture(event.pointerId);
-      canvas.dataset.dragging = '';
-      last = pointer.current = null;
-      kick();
     }
     function move(event) {
       if (grab.current) {
@@ -442,55 +579,48 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
         }
         return;
       }
-      if (reduced || event.pointerType === 'touch') return;
+      if (!press || press.id !== event.pointerId) return;
+      const dx = event.clientX - press.startX;
+      const dy = event.clientY - press.startY;
+      if (dx * dx + dy * dy < 25) return;
+      plane.constant = -press.planeZ;
       aim(event);
-      if (!raycaster.ray.intersectPlane(hoverPlane, hitPoint)) return;
-      const next = { x: hitPoint.x, y: hitPoint.y };
-      if (!last || event.timeStamp - last.time > 120) {
-        last = { ...next, time: event.timeStamp };
-        return;
-      }
-      const previous = pointer.current;
-      pointer.current = {
-        ...next,
-        dx: next.x - last.x + (previous?.dx || 0),
-        dy: next.y - last.y + (previous?.dy || 0),
-        cameraZ: camera.position.z,
-        depthX: raycaster.ray.direction.x / raycaster.ray.direction.z,
-        depthY: raycaster.ray.direction.y / raycaster.ray.direction.z,
-      };
-      last = { ...next, time: event.timeStamp };
+      if (!raycaster.ray.intersectPlane(plane, hitPoint)) return;
+      grab.current = { ...press, x: hitPoint.x, y: hitPoint.y };
+      press = null;
+      if (simulation.current?.dragMarker) simulation.current.dragMarker.visible = true;
+      canvas.dataset.dragging = '';
       kick();
     }
-    function leave() {
-      last = pointer.current = null;
-    }
     function release(event) {
-      if (!grab.current || grab.current.id !== event.pointerId) return;
+      if (press?.id === event.pointerId) press = null;
+      if (!grab.current || grab.current.id !== event.pointerId) {
+        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+        return;
+      }
       grab.current = null;
+      if (simulation.current?.dragMarker) simulation.current.dragMarker.visible = false;
       if (reduced && simulation.current) {
         simulation.current.releasing = true;
         simulation.current.remaining = 1.7;
       }
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       delete canvas.dataset.dragging;
-      leave();
       kick();
     }
     canvas.addEventListener('pointerdown', grabLatke);
     canvas.addEventListener('pointermove', move);
-    canvas.addEventListener('pointerleave', leave);
     canvas.addEventListener('pointerup', release);
     canvas.addEventListener('pointercancel', release);
     canvas.addEventListener('lostpointercapture', release);
     return () => {
-      const currentId = grab.current?.id;
+      const currentId = grab.current?.id ?? press?.id;
       grab.current = null;
+      press = null;
       delete canvas.dataset.dragging;
       if (currentId !== undefined && canvas.hasPointerCapture(currentId)) canvas.releasePointerCapture(currentId);
       canvas.removeEventListener('pointerdown', grabLatke);
       canvas.removeEventListener('pointermove', move);
-      canvas.removeEventListener('pointerleave', leave);
       canvas.removeEventListener('pointerup', release);
       canvas.removeEventListener('pointercancel', release);
       canvas.removeEventListener('lostpointercapture', release);
@@ -501,6 +631,10 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
   useFrame((_, delta) => {
     const active = simulation.current;
     if (!active || !mount.current) return;
+    if (!active.ready) {
+      active.ready = true;
+      onReady?.();
+    }
     const { world, group, visuals, debugTools, previous, rendered } = active;
     if (group.parent !== mount.current) {
       mount.current.clear();
@@ -517,11 +651,15 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       active.dirty = true;
     }
     const held = grab.current;
+    if (active.dragMarker) {
+      active.dragMarker.visible = Boolean(held);
+      if (held) active.dragMarker.position.set(held.x, held.y, held.planeZ + 0.26);
+    }
     function needsSimulation() {
       return active.remaining > 0 || world.bodies.some((body) =>
         !body.touching && body.hub.y - world.floor > body.thickness * 1.4);
     }
-    const animate = (!reduced && needsSimulation()) || Boolean(held) || active.releasing;
+    const animate = (!stacks && !reduced && needsSimulation()) || (!stacks && Boolean(held)) || (!stacks && active.releasing);
     if (!active.dirty && !animate) return;
     if (animate) {
       const elapsed = Math.min(0.045, delta);
@@ -529,8 +667,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       active.debt += elapsed;
       while (active.debt >= stepTime) {
         world.bodies.forEach((body, index) => mixPose(previous[index], body, body, 1));
-        stepWorld(world, pointer.current, held);
-        pointer.current = null;
+        stepWorld(world, held);
         active.debt -= stepTime;
       }
     }
@@ -569,16 +706,16 @@ function HeroKeyLight() {
     const key = light.current;
     const height = worldWidth * size.height / size.width;
     const focus = -height / 2 + Math.min(4, height * 0.48);
-    key.position.set(-5, focus + 8, 4.2);
+    key.position.set(-1.8, focus + 9, 4.2);
     key.target.position.set(0, focus, 0);
     scene.add(key.target);
     invalidate();
     return () => scene.remove(key.target);
   }, [invalidate, scene, size.height, size.width]);
-  return <directionalLight ref={light} color="#fff4e2" intensity={2.62} castShadow
-    shadow-mapSize={[1536, 1536]} shadow-camera-left={-7.8} shadow-camera-right={7.8}
+  return <directionalLight ref={light} color="#fff4e2" intensity={3.25} castShadow
+    shadow-mapSize={[1024, 1024]} shadow-camera-left={-7.8} shadow-camera-right={7.8}
     shadow-camera-top={8.6} shadow-camera-bottom={-8.6} shadow-camera-near={0.5}
-    shadow-camera-far={35} shadow-bias={-0.00013} shadow-normalBias={0.0055} shadow-radius={2.15} />;
+    shadow-camera-far={45} shadow-bias={-0.0001} shadow-normalBias={0.002} shadow-radius={0.85} />;
 }
 
 class CanvasBoundary extends Component {
@@ -586,34 +723,65 @@ class CanvasBoundary extends Component {
   static getDerivedStateFromError() {
     return { failed: true };
   }
+  componentDidCatch() {
+    this.props.onReady?.();
+  }
   render() {
     return this.state.failed ? this.props.fallback : this.props.children;
   }
 }
 
 export function LatkeScene({
-  stacks, reduced, softened = false, debug = false, cameraSettings = defaultCamera, physics = defaultPhysics,
+  stacks, reduced, softened = false, debug = false, cameraSettings = defaultCamera, physics = defaultPhysics, onReady,
 }) {
+  const [dpr, setDpr] = useState(() => {
+    const mobile = typeof window !== 'undefined'
+      && (window.innerWidth < 760 || window.matchMedia('(pointer: coarse)').matches);
+    return Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, mobile ? 1.15 : 1.55);
+  });
+  const mobile = typeof window !== 'undefined'
+    && (window.innerWidth < 760 || window.matchMedia('(pointer: coarse)').matches);
+  const minDpr = mobile ? 0.6 : 0.8;
+  const maxDpr = mobile ? 1.15 : 1.55;
+  const deviceDpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, maxDpr);
+  const resolution = stacks ? 1 : physics.renderScale;
+  const applyPerformance = ({ factor }) => {
+    setDpr(Math.min(deviceDpr, minDpr + (maxDpr - minDpr) * factor));
+  };
   const fallback = <StillLatkes stacks={stacks} />;
   return (
     <div className="latke-scene" aria-hidden="true">
-      <CanvasBoundary fallback={fallback}>
+      <CanvasBoundary fallback={fallback} onReady={onReady}>
         <Canvas
           orthographic={Boolean(stacks)}
           camera={stacks ? { position: [0, 0, 28], near: 0.1, far: 80 }
             : { position: [0, 0, 25], fov: 29, near: 0.5, far: 120 }}
-          shadows={stacks ? false : { type: PCFShadowMap }}
-          dpr={[1, 1.55]}
+          shadows={{ type: PCFShadowMap }}
+          dpr={dpr * resolution}
           gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
           frameloop="demand"
           fallback={fallback}
         >
-          <ambientLight intensity={stacks ? 0.78 : 0.31} />
-          <hemisphereLight color="#fff6df" groundColor="#c09068" intensity={stacks ? 1.1 : 0.79} />
-          {stacks ? <directionalLight position={[-4, 7, 8]} color="#fff1dc" intensity={2.0} /> : <HeroKeyLight />}
-          <directionalLight position={[5, -3, 5]} color="#fff8ec" intensity={stacks ? 0.72 : 0.94} />
+          <PerformanceMonitor
+            factor={1}
+            step={0.1}
+            iterations={5}
+            ms={300}
+            bounds={(refreshRate) => refreshRate > 90 ? [50, 80] : [48, 58]}
+            flipflops={4}
+            onChange={applyPerformance}
+            onFallback={() => setDpr(minDpr)}
+          />
+          <ambientLight intensity={stacks ? 0.55 : 0.28} />
+          <hemisphereLight color="#fff6df" groundColor="#a56d46" intensity={stacks ? 0.74 : 0.7} />
+          {stacks
+            ? <directionalLight position={[-4, 7, 8]} color="#fff1dc" intensity={2.65} castShadow
+              shadow-mapSize={[2048, 2048]} shadow-camera-left={-14} shadow-camera-right={14}
+              shadow-camera-top={14} shadow-camera-bottom={-14} shadow-camera-far={60} shadow-bias={-0.0002} />
+            : <HeroKeyLight />}
+          <directionalLight position={[5, -3, 5]} color="#fff8ec" intensity={stacks ? 0.78 : 0.92} />
           <Suspense fallback={null}>
-            <World stacks={stacks} reduced={reduced} debug={debug} cameraSettings={cameraSettings} physics={physics} />
+            <World stacks={stacks} reduced={reduced} debug={debug} cameraSettings={cameraSettings} physics={physics} onReady={onReady} />
             {!stacks && <HeroLens softened={softened} debug={debug} settings={cameraSettings} />}
           </Suspense>
         </Canvas>
@@ -623,6 +791,13 @@ export function LatkeScene({
 }
 
 export function getStackSizes(counts, total) {
-  const first = Math.round(counts[0] / total * stackScale);
-  return [first, stackScale - first];
+  const votes = counts.reduce((sum, count) => sum + count, 0);
+  if (!total || !votes) return counts.map(() => 0);
+  const exact = counts.map((count) => count / votes * stackScale);
+  const sizes = exact.map(Math.floor);
+  let remaining = stackScale - sizes.reduce((sum, size) => sum + size, 0);
+  const remainders = exact.map((size, index) => ({ index, fraction: size - sizes[index] }))
+    .sort((a, b) => b.fraction - a.fraction);
+  for (let i = 0; i < remaining; i++) sizes[remainders[i].index]++;
+  return sizes;
 }
