@@ -86,7 +86,7 @@ function useReducedMotion() {
 }
 
 function ballotId() {
-  const key = 'lotsa-latkes-ballot';
+  const key = 'lotsa-latkes-ballot-v2';
   const id = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (symbol) => {
     const digit = crypto.getRandomValues(new Uint8Array(1))[0] & 15;
     return (symbol === 'x' ? digit : (digit & 3) | 8).toString(16);
@@ -234,7 +234,8 @@ function ResultCard({ question, counts, total, reduced }) {
         <div className="chart-grid" aria-hidden="true" />
         <LatkeScene stacks={stacks} reduced={reduced} />
       </div>
-      <ul className="chart-labels">
+      <ul className={`chart-labels${question.options.length > 3 ? ' many-options' : ''}`}
+        style={{ '--option-count': question.options.length }}>
         {question.options.map((option, index) => (
           <li key={option.label}>
             <strong>{label(percentages[index])}</strong>

@@ -210,13 +210,14 @@ export function makeWorld(height, stacks, seed = 73, settings = defaultPhysics) 
   const bodies = [];
   const sizeScale = stacks ? 1 : heroScale(height);
   if (stacks) {
+    const laneSpan = Math.min(9, 3 + stacks.length * 1.5);
+    const radius = Math.min(2.08, 6.5 / (stacks.length + 1));
     stacks.forEach((count, column) => {
-      const lane = column === 0 ? -3 : 3;
-      const rx = 2.08;
+      const lane = stacks.length === 1 ? 0 : -laneSpan / 2 + column * laneSpan / (stacks.length - 1);
       const thickness = Math.min(0.85, Math.max(0.095, (height - 0.55) / 16.4));
       for (let i = 0; i < count; i++) {
         bodies.push(makeBody(lane + (random() - 0.5) * 0.23, height / 2 + 0.6 + i * 0.57,
-          rx * (0.9 + random() * 0.09), thickness, random, lane));
+          radius * (0.9 + random() * 0.09), thickness, random, lane));
       }
     });
   } else {

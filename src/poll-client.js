@@ -1,7 +1,7 @@
 import { questions } from './poll.mjs';
 
 const endpoint = import.meta.env.VITE_POLL_API_URL;
-const key = 'lotsa-latkes-local-ballot';
+const key = 'lotsa-latkes-local-ballot-v2';
 export const deviceOnly = import.meta.env.MODE === 'pages' && !endpoint;
 let localBallot;
 
@@ -29,7 +29,9 @@ export async function requestPoll(query, init) {
     return {
       voted: Boolean(answers),
       total: Number(Boolean(answers)),
-      counts: Object.fromEntries(questions.map(({ id }) => [id, [Number(answers?.[id] === 0), Number(answers?.[id] === 1)]])),
+      counts: Object.fromEntries(questions.map(({ id, options }) => [
+        id, options.map((_, index) => Number(answers?.[id] === index)),
+      ])),
     };
   }
 

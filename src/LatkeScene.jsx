@@ -790,6 +790,13 @@ export function LatkeScene({
 }
 
 export function getStackSizes(counts, total) {
-  const first = Math.round(counts[0] / total * stackScale);
-  return [first, stackScale - first];
+  const votes = counts.reduce((sum, count) => sum + count, 0);
+  if (!total || !votes) return counts.map(() => 0);
+  const exact = counts.map((count) => count / votes * stackScale);
+  const sizes = exact.map(Math.floor);
+  let remaining = stackScale - sizes.reduce((sum, size) => sum + size, 0);
+  const remainders = exact.map((size, index) => ({ index, fraction: size - sizes[index] }))
+    .sort((a, b) => b.fraction - a.fraction);
+  for (let i = 0; i < remaining; i++) sizes[remainders[i].index]++;
+  return sizes;
 }

@@ -21,38 +21,58 @@ async function readBallot(request) {
   }
   const ballot = JSON.parse(raw);
   if (!ballot || typeof ballot.id !== 'string' || !ballotIdPattern.test(ballot.id) ||
-      !questions.every(({ id }) => ballot.answers?.[id] === 0 || ballot.answers?.[id] === 1)) {
+      !questions.every(({ id, options }) => Number.isInteger(ballot.answers?.[id])
+        && ballot.answers[id] >= 0 && ballot.answers[id] < options.length)) {
     return null;
   }
   return { id: ballot.id.toLowerCase(), answers: questions.map(({ id }) => ballot.answers[id]) };
 }
 
-export function createPollHandler(databasePath = process.env.LATKES_DB || resolve('data/poll.sqlite')) {
-  mkdirSync(dirname(databasePath), { recursive: true });
-  const database = new DatabaseSync(databasePath);
-  database.exec(`
-    PRAGMA busy_timeout = 5000;
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE IF NOT EXISTS ballots (
-      id TEXT PRIMARY KEY,
-      oil INTEGER NOT NULL CHECK (oil IN (0, 1)),
-      texture INTEGER NOT NULL CHECK (texture IN (0, 1)),
-      topping INTEGER NOT NULL CHECK (topping IN (0, 1)),
-      onion INTEGER NOT NULL CHECK (onion IN (0, 1))
-    );
-  `);
-  const insert = database.prepare('INSERT INTO ballots VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING');
+function prepareDatabase(database) {
+  const expectedColumns = ['id', ...questions.map(({ id }) => id)];
+  const currentColumns = database.prepare('PRAGMA table_info(ballots)').all().map(({ name }) => name);
+  if (currentColumns.length && !expectedColumns.every((column) => currentColumns.includes(column))) {
+    let archive = 'ballots_legacy';
+    let suffix = 1;
+    while (database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(archive)) {
+      archive = `ballots_legacy_${suffix++}`;
+    }
+    database.exec(`ALTER TABLE ballots RENAME TO ${archive}`);
+  }
+
+  const fields = questions.map(({ id, options }) =>
+    `${id} INTEGER NOT NULL CHECK (${id} BETWEEN 0 AND ${options.length - 1})`).join(',');
+  database.exec(`CREATE TABLE IF NOT EXISTS ballots (id TEXT PRIMARY KEY, ${fields});`);
+
+  const columns = questions.map(({ id }) => id);
+  const placeholders = columns.map(() => '?').join(', ');
+  const insert = database.prepare(
+    `INSERT INTO ballots (id, ${columns.join(', ')}) VALUES (?, ${placeholders}) ON CONFLICT(id) DO NOTHING`,
+  );
   const find = database.prepare('SELECT 1 FROM ballots WHERE id = ?');
-  const aggregate = database.prepare(`SELECT COUNT(*) AS total, ${questions.map(({ id }) => `COALESCE(SUM(${id}), 0) AS ${id}`).join(', ')} FROM ballots`);
+  const totals = questions.flatMap(({ id, options }) => options.map((_, index) =>
+    `COALESCE(SUM(CASE WHEN ${id} = ${index} THEN 1 ELSE 0 END), 0) AS ${id}_${index}`));
+  const aggregate = database.prepare(`SELECT COUNT(*) AS total, ${totals.join(', ')} FROM ballots`);
 
   function results(voted) {
     const tally = aggregate.get();
     return {
       total: tally.total,
       voted,
-      counts: Object.fromEntries(questions.map(({ id }) => [id, [tally.total - tally[id], tally[id]]])),
+      counts: Object.fromEntries(questions.map(({ id, options }) => [
+        id, options.map((_, index) => tally[`${id}_${index}`]),
+      ])),
     };
   }
+
+  return { find, insert, results };
+}
+
+export function createPollHandler(databasePath = process.env.LATKES_DB || resolve('data/poll.sqlite')) {
+  mkdirSync(dirname(databasePath), { recursive: true });
+  const database = new DatabaseSync(databasePath);
+  database.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
+  const { find, insert, results } = prepareDatabase(database);
 
   return async function handlePoll(request, response, next) {
     const url = new URL(request.url, 'http://localhost');
@@ -72,7 +92,7 @@ export function createPollHandler(databasePath = process.env.LATKES_DB || resolv
       }
       if (request.method === 'POST') {
         const ballot = await readBallot(request).catch(() => null);
-        if (!ballot) return json(response, 400, { error: 'Choose one answer for all four questions.' });
+        if (!ballot) return json(response, 400, { error: 'Choose one answer for every question.' });
         insert.run(ballot.id, ...ballot.answers);
         return json(response, 200, results(true));
       }
