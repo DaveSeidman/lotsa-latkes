@@ -11,7 +11,7 @@ export const heroLatkeCount = 32;
 const tau = Math.PI * 2;
 export const defaultPhysics = {
   gravity: 14.5, restitution: 0.22, friction: 0.67, airDrag: 0.99, flexibility: 1.35,
-  stringStiffness: 290, stringDamping: 11.5,
+  stringStiffness: 290, stringDamping: 34,
   tension: 0.7, spinTransfer: 0, spinDamping: 0.89, crumbliness: 1.68,
 };
 const reboundThreshold = 0.038;
@@ -690,8 +690,11 @@ function pullGrab(body, grab, { stringStiffness, stringDamping }) {
   const dy = grab.followY - grab.offsetY - handle.y;
   const vx = (handle.x - handle.px) / stepTime;
   const vy = (handle.y - handle.py) / stepTime;
-  let pullX = dx * stringStiffness - vx * stringDamping;
-  let pullY = dy * stringStiffness - vy * stringDamping;
+  // Near-critical damping lets the string ease into the pointer target instead of
+  // carrying the latke through it when the spring releases its stored energy.
+  const damping = Math.max(stringDamping, Math.sqrt(stringStiffness) * 2);
+  let pullX = dx * stringStiffness - vx * damping;
+  let pullY = dy * stringStiffness - vy * damping;
   const force = Math.hypot(pullX, pullY);
   if (force > 360) {
     pullX *= 360 / force;

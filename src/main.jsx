@@ -15,11 +15,63 @@ function Icon({ type, size = 18 }) {
     close: <path d="m6 6 12 12M18 6 6 18" />,
     next: <path d="M4 12h15m-6-6 6 6-6 6" />,
     check: <path d="m5 12 4 4 10-10" />,
+    share: <><path d="M12 16V3m-5 5 5-5 5 5M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6" /></>,
   };
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
     {paths[type]}
   </svg>;
+}
+
+function ShareLink() {
+  const [message, setMessage] = useState('');
+  const [manual, setManual] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const shareUrl = new URL(window.location.href);
+  shareUrl.search = '';
+  shareUrl.hash = '';
+  const url = shareUrl.toString();
+  async function share() {
+    if (sharing) return;
+    setSharing(true);
+    setMessage('');
+    setManual(false);
+    try {
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: 'Lotsa Latkes!', text: 'Vote on your favorite way to eat a latke.', url });
+          return;
+        } catch (error) {
+          if (error.name === 'AbortError') return;
+        }
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        setMessage('Copied!');
+        window.setTimeout(() => setMessage(''), 2000);
+      } catch {
+        setManual(true);
+        setMessage('Copy this link:');
+      }
+    } finally {
+      setSharing(false);
+    }
+  }
+  return <div className="site-share">
+    <button className="share-button" type="button" onClick={share} disabled={sharing}>
+      <Icon type="share" size={14} /> {message === 'Copied!' ? 'Copied!' : 'Share'}
+    </button>
+    <span role="status" aria-live="polite">{message !== 'Copied!' ? message : ''}</span>
+    {manual && <input aria-label="Share link" readOnly value={url} onFocus={(event) => event.target.select()} />}
+  </div>;
+}
+
+function LatkePreloader({ ready }) {
+  return <div className={`latke-preloader${ready ? ' is-ready' : ''}`} role="status" aria-live="polite" aria-hidden={ready}>
+    <img src={assetPath} alt="" />
+    <p>Warming up the skillet…</p>
+    <div className="latke-loader-track" aria-hidden="true"><span /></div>
+  </div>;
 }
 
 function useReducedMotion() {
@@ -50,10 +102,21 @@ function ballotId() {
 }
 
 function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch }) {
+  const [ready, setReady] = useState(false);
+  const [showPreloader, setShowPreloader] = useState(true);
+  const markReady = useCallback(() => setReady(true), []);
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      if (!ready) setReady(true);
+      setShowPreloader(false);
+    }, ready ? 400 : 8000);
+    return () => window.clearTimeout(timeout);
+  }, [ready]);
   return (
     <main className="hero" data-poll-open={pollOpen}>
       <LatkeScene key={batch} reduced={reduced} softened={pollOpen} debug={debug}
-        cameraSettings={camera} physics={physics} />
+        cameraSettings={camera} physics={physics} onReady={markReady} />
+      {showPreloader && <LatkePreloader ready={ready} />}
       {debug && <>
         <div className="debug-legend" role="status"><span>Render mesh</span> · <span className="physics-key">Physics cage</span> · <span className="velocity-key">Velocity</span> · <kbd>D</kbd></div>
         <div className="title-safe-guide" aria-hidden="true"><span>Title-safe boundary · bottom third</span></div>
@@ -65,6 +128,10 @@ function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch 
           <span>Lotsa Latkes!</span>
         </span>
       </header>
+      <ShareLink />
+      <a className="creator-link" href="https://daveseidman.com" target="_blank" rel="noreferrer">
+        madebydave <span aria-hidden="true">↗</span>
+      </a>
       <div className="hero-copy">
         <h1>Lotsa Latkes!</h1>
         <p className="lede">Everybody likes their latkes a little differently.<br className="desktop-break" /> How do you like yours?</p>
@@ -81,6 +148,8 @@ function VoteForm({ id, onSubmit, open }) {
   const [step, setStep] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [wipe, setWipe] = useState('');
+  const transitionTimer = useRef(null);
   const heading = useRef(null);
   const question = questions[step];
   const finished = step === questions.length - 1;
@@ -89,11 +158,24 @@ function VoteForm({ id, onSubmit, open }) {
     if (open) heading.current?.focus({ preventScroll: true });
   }, [open, step]);
 
+  useEffect(() => () => window.clearTimeout(transitionTimer.current), []);
+
+  function moveTo(nextStep) {
+    if (wipe) return;
+    setError('');
+    setWipe('is-out');
+    transitionTimer.current = window.setTimeout(() => {
+      setStep(nextStep);
+      setWipe('is-in');
+      transitionTimer.current = window.setTimeout(() => setWipe(''), 360);
+    }, 180);
+  }
+
   async function advance(event) {
     event.preventDefault();
-    if (busy || answers[question.id] === undefined) return;
+    if (busy || wipe || answers[question.id] === undefined) return;
     if (!finished) {
-      setStep(step + 1);
+      moveTo(step + 1);
       return;
     }
 
@@ -114,7 +196,7 @@ function VoteForm({ id, onSubmit, open }) {
   }
 
   return (
-    <form className="poll-content" onSubmit={advance}>
+    <form className={`poll-content question-wipe ${wipe}`} onSubmit={advance}>
       <p className="question-count">Question {step + 1} of {questions.length}</p>
       <h2 id="poll-title" ref={heading} tabIndex={-1}>{question.title}</h2>
       {deviceOnly && step === 0 && <p className="result-tally">This preview saves your ballot in this browser.</p>}
@@ -130,7 +212,7 @@ function VoteForm({ id, onSubmit, open }) {
       </fieldset>
       <div className="form-actions">
         {step > 0 && <button type="button" className="button secondary" disabled={busy}
-          onClick={() => { setError(''); setStep(step - 1); }}>Back</button>}
+          onClick={() => moveTo(step - 1)}>Back</button>}
         <button className="button primary" type="submit" disabled={busy || answers[question.id] === undefined}>
           {busy ? 'Counting your ballot…' : finished ? 'Submit my ballot' : 'Continue'}
           <Icon type={finished ? 'check' : 'next'} size={17} />

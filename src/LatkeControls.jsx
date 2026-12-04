@@ -37,7 +37,7 @@ export function useLatkeControls(onReset) {
     tension: { value: defaultPhysics.tension, min: 0.4, max: 2.1, step: 0.01, label: 'Inner tension' },
     flexibility: { value: defaultPhysics.flexibility, min: 0.2, max: 1.9, step: 0.02, label: 'Flexibility' },
     stringStiffness: { value: defaultPhysics.stringStiffness, min: 18, max: 460, step: 1, label: 'String stiffness' },
-    stringDamping: { value: defaultPhysics.stringDamping, min: 4, max: 26, step: 0.5, label: 'String damping' },
+    stringDamping: { value: defaultPhysics.stringDamping, min: 4, max: 60, step: 0.5, label: 'String damping' },
     spinTransfer: { value: defaultPhysics.spinTransfer, min: 0, max: 1, step: 0.01, label: 'Spin transfer' },
     spinDamping: { value: defaultPhysics.spinDamping, min: 0.74, max: 0.99, step: 0.001, label: 'Spin retained on contact' },
     crumbliness: { value: defaultPhysics.crumbliness, min: 0.3, max: 2.2, step: 0.02, label: 'Crumbliness' },

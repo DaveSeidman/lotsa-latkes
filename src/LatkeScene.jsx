@@ -1,9 +1,10 @@
-import { Component, Suspense, useLayoutEffect, useRef } from 'react';
+import { Component, Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
+import { PerformanceMonitor } from '@react-three/drei';
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, Color, DynamicDrawUsage, EquirectangularReflectionMapping, Group,
   InstancedMesh, LinearFilter, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PCFShadowMap,
-  Plane, PlaneGeometry, Raycaster, Sphere, SphereGeometry, SRGBColorSpace, TorusGeometry,
+  Plane, PlaneGeometry, Raycaster, ShadowMaterial, Sphere, SphereGeometry, SRGBColorSpace, TorusGeometry,
   TextureLoader, Vector2, Vector3,
 } from 'three';
 import { defaultPhysics, makeWorld, poleHeight, randomSource, resizeWorld, shoulderHeight, shoulderRadius, shoulderSides, sides, stepTime, stepWorld, worldWidth } from './physics';
@@ -28,8 +29,8 @@ const last = 1 + profile.length * rimSegments;
 
 function makeCyclorama(floor, height) {
   const width = 36;
-  const radius = 2.6;
-  const curveStart = -6.5;
+  const radius = 3;
+  const curveStart = -10.5;
   const path = [{ y: floor, z: 14 }, { y: floor, z: curveStart }];
   for (let i = 1; i <= 24; i++) {
     const angle = i / 24 * Math.PI * 0.5;
@@ -41,10 +42,12 @@ function makeCyclorama(floor, height) {
   const positions = [];
   const colors = [];
   const indices = [];
-  const front = new Color('#f8f7f4');
-  const back = new Color('#ece9e2');
+  const front = new Color('#f7f6f2');
+  const back = new Color('#d8cdbd');
   path.forEach(({ y, z }, row) => {
-    const shade = front.clone().lerp(back, row / (path.length - 1) * 0.62);
+    const gradient = row === 0 ? 0 : row === 1 ? 0.34
+      : 0.34 + ((row - 1) / (path.length - 2)) * 0.66;
+    const shade = front.clone().lerp(back, gradient);
     positions.push(-width / 2, y, z, width / 2, y, z);
     colors.push(shade.r, shade.g, shade.b, shade.r, shade.g, shade.b);
     if (row === 0) return;
@@ -58,10 +61,16 @@ function makeCyclorama(floor, height) {
   geometry.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  const material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.96 });
-  const mesh = new Mesh(geometry, material);
-  mesh.receiveShadow = true;
-  return mesh;
+  const backdrop = new Mesh(geometry, new MeshBasicMaterial({ vertexColors: true }));
+  const shadowCatcher = new Mesh(new PlaneGeometry(width, 14 - curveStart), new ShadowMaterial({
+    color: '#443a30', opacity: 0.52, depthWrite: false,
+  }));
+  shadowCatcher.position.set(0, floor + 0.012, (14 + curveStart) * 0.5);
+  shadowCatcher.rotation.x = -Math.PI / 2;
+  shadowCatcher.receiveShadow = true;
+  const stage = new Group();
+  stage.add(backdrop, shadowCatcher);
+  return stage;
 }
 
 function makeSkin(burn) {
@@ -351,7 +360,7 @@ function mixPose(target, previous, current, alpha) {
   return target;
 }
 
-function World({ stacks, reduced, debug, cameraSettings, physics }) {
+function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
   const { camera, size, gl, scene, invalidate } = useThree();
   const grab = useRef(null);
   const physicsRef = useRef(physics);
@@ -470,7 +479,9 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       showSkin(body, visual, index, world.floor, world.stack);
       return visual;
     });
-    const warmup = reduced ? (stacks ? 950 : 1290) : stacks ? 0 : 39;
+    // Settle the result columns once, then render them as a still 3D pile.
+    // Live contact simulation can topple a narrow chart column after it lands.
+    const warmup = stacks ? 950 : reduced ? 1290 : 39;
     for (let i = 0; i < warmup; i++) stepWorld(world);
     const debugTools = stacks ? null : makeLatkeDebug(world.bodies, visuals);
     const floorMesh = stacks ? null : makeCyclorama(world.floor, height);
@@ -481,7 +492,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       world, group, visuals, debugTools, floorMesh, dragMarker, debug: false,
       previous: world.bodies.map(newPose),
       rendered: world.bodies.map(newPose),
-      debt: 0, remaining: Math.max(9, 6 + height / 4), dirty: true,
+      debt: 0, remaining: stacks ? 0 : Math.max(9, 6 + height / 4), dirty: true,
     };
     invalidate();
     return () => {
@@ -493,8 +504,11 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
         gl.domElement.releasePointerCapture(pointerId);
       }
       debugTools?.dispose();
-      floorMesh?.geometry.dispose();
-      floorMesh?.material.dispose();
+      floorMesh?.traverse((object) => {
+        object.geometry?.dispose();
+        if (Array.isArray(object.material)) object.material.forEach((material) => material.dispose());
+        else object.material?.dispose();
+      });
       visuals.forEach(({ mesh, shadow, shreds, bubbles, crumbs }) => {
         mesh.geometry.dispose();
         mesh.material.dispose();
@@ -618,6 +632,10 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
   useFrame((_, delta) => {
     const active = simulation.current;
     if (!active || !mount.current) return;
+    if (!active.ready) {
+      active.ready = true;
+      onReady?.();
+    }
     const { world, group, visuals, debugTools, previous, rendered } = active;
     if (group.parent !== mount.current) {
       mount.current.clear();
@@ -642,7 +660,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics }) {
       return active.remaining > 0 || world.bodies.some((body) =>
         !body.touching && body.hub.y - world.floor > body.thickness * 1.4);
     }
-    const animate = (!reduced && needsSimulation()) || Boolean(held) || active.releasing;
+    const animate = (!stacks && !reduced && needsSimulation()) || (!stacks && Boolean(held)) || (!stacks && active.releasing);
     if (!active.dirty && !animate) return;
     if (animate) {
       const elapsed = Math.min(0.045, delta);
@@ -689,7 +707,7 @@ function HeroKeyLight() {
     const key = light.current;
     const height = worldWidth * size.height / size.width;
     const focus = -height / 2 + Math.min(4, height * 0.48);
-    key.position.set(-5, focus + 8, 4.2);
+    key.position.set(-1.8, focus + 9, 4.2);
     key.target.position.set(0, focus, 0);
     scene.add(key.target);
     invalidate();
@@ -706,28 +724,53 @@ class CanvasBoundary extends Component {
   static getDerivedStateFromError() {
     return { failed: true };
   }
+  componentDidCatch() {
+    this.props.onReady?.();
+  }
   render() {
     return this.state.failed ? this.props.fallback : this.props.children;
   }
 }
 
 export function LatkeScene({
-  stacks, reduced, softened = false, debug = false, cameraSettings = defaultCamera, physics = defaultPhysics,
+  stacks, reduced, softened = false, debug = false, cameraSettings = defaultCamera, physics = defaultPhysics, onReady,
 }) {
+  const [dpr, setDpr] = useState(() => {
+    const mobile = typeof window !== 'undefined'
+      && (window.innerWidth < 760 || window.matchMedia('(pointer: coarse)').matches);
+    return Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, mobile ? 1.15 : 1.55);
+  });
+  const mobile = typeof window !== 'undefined'
+    && (window.innerWidth < 760 || window.matchMedia('(pointer: coarse)').matches);
+  const minDpr = mobile ? 0.6 : 0.8;
+  const maxDpr = mobile ? 1.15 : 1.55;
+  const applyPerformance = ({ factor }) => {
+    setDpr(minDpr + (maxDpr - minDpr) * factor);
+  };
   const fallback = <StillLatkes stacks={stacks} />;
   return (
     <div className="latke-scene" aria-hidden="true">
-      <CanvasBoundary fallback={fallback}>
+      <CanvasBoundary fallback={fallback} onReady={onReady}>
         <Canvas
           orthographic={Boolean(stacks)}
           camera={stacks ? { position: [0, 0, 28], near: 0.1, far: 80 }
             : { position: [0, 0, 25], fov: 29, near: 0.5, far: 120 }}
           shadows={{ type: PCFShadowMap }}
-          dpr={[1, 1.55]}
+          dpr={dpr}
           gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
           frameloop="demand"
           fallback={fallback}
         >
+          <PerformanceMonitor
+            factor={1}
+            step={0.1}
+            iterations={5}
+            ms={300}
+            bounds={(refreshRate) => refreshRate > 90 ? [35, 58] : [28, 45]}
+            flipflops={4}
+            onChange={applyPerformance}
+            onFallback={() => setDpr(minDpr)}
+          />
           <ambientLight intensity={stacks ? 0.55 : 0.28} />
           <hemisphereLight color="#fff6df" groundColor="#a56d46" intensity={stacks ? 0.74 : 0.7} />
           {stacks
@@ -737,7 +780,7 @@ export function LatkeScene({
             : <HeroKeyLight />}
           <directionalLight position={[5, -3, 5]} color="#fff8ec" intensity={stacks ? 0.78 : 0.92} />
           <Suspense fallback={null}>
-            <World stacks={stacks} reduced={reduced} debug={debug} cameraSettings={cameraSettings} physics={physics} />
+            <World stacks={stacks} reduced={reduced} debug={debug} cameraSettings={cameraSettings} physics={physics} onReady={onReady} />
             {!stacks && <HeroLens softened={softened} debug={debug} settings={cameraSettings} />}
           </Suspense>
         </Canvas>

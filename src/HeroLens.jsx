@@ -20,7 +20,13 @@ const fragmentShader = `
   uniform float showDepthBlur;
   uniform float focusDepth;
   uniform float focusFalloff;
+  uniform float grainStrength;
+  uniform float grainTime;
   varying vec2 vUv;
+
+  float grainNoise(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+  }
 
   float circleOfConfusion(vec2 uv) {
     float sampleDepth = texture2D(depth, uv).r;
@@ -69,7 +75,14 @@ const fragmentShader = `
       }
       center = sum / weights;
     }
-    if (background) center *= mix(0.965, 1.0, smoothstep(0.0, 1.0, vUv.y));
+    if (background) {
+      float height = smoothstep(0.0, 1.0, vUv.y);
+      vec3 floorTone = vec3(0.78, 0.72, 0.63);
+      vec3 topTone = vec3(0.93, 0.92, 0.89);
+      center = mix(floorTone, topTone, height);
+      float softCenterGlow = exp(-dot((vUv - vec2(0.5, 0.43)) * vec2(1.0, 1.45), (vUv - vec2(0.5, 0.43)) * vec2(1.0, 1.45)) * 8.0);
+      center += vec3(0.028, 0.026, 0.022) * softCenterGlow;
+    }
     vec3 bloom = vec3(0.0);
     vec2 bloomStep = pixel * 4.0;
     vec3 glowEast = lensColor(vUv + vec2(bloomStep.x, 0.0));
@@ -85,6 +98,7 @@ const fragmentShader = `
     bloom += max(glowNorth - vec3(bloomThreshold), 0.0) * smoothstep(bloomThreshold, 1.0, northPeak);
     bloom += max(glowSouth - vec3(bloomThreshold), 0.0) * smoothstep(bloomThreshold, 1.0, southPeak);
     center += bloom * bloomStrength * 0.22;
+    center += (grainNoise(gl_FragCoord.xy + grainTime * 17.0) - 0.5) * grainStrength;
     gl_FragColor = vec4(center, 1.0);
       #include <colorspace_fragment>
   }
@@ -118,6 +132,8 @@ export function HeroLens({ softened, debug, settings }) {
         showDepthBlur: { value: 1 },
         focusDepth: { value: 0 },
         focusFalloff: { value: 1 },
+        grainStrength: { value: 0.025 },
+        grainTime: { value: 0 },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -164,6 +180,7 @@ export function HeroLens({ softened, debug, settings }) {
     material.uniforms.maxBlur.value = settings.blurSize * dpr;
     material.uniforms.bloomStrength.value = settings.bloomStrength;
     material.uniforms.bloomThreshold.value = settings.bloomThreshold;
+    material.uniforms.grainTime.value += 0.016;
     material.uniforms.focusDepth.value = settings.focusDepth;
     material.uniforms.focusFalloff.value = settings.focusFalloff;
     material.uniforms.overlayBlur.value = softened ? settings.quizBlur * dpr : 0;
