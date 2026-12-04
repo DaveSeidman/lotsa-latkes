@@ -2,28 +2,28 @@ export const questions = [
   {
     id: 'topping',
     topic: 'Toppings',
-    title: 'Applesauce or sour cream?',
+    title: 'Pick a topping',
     options: [
-      { label: 'Applesauce', description: 'A spoonful of sweet.', artwork: 0 },
-      { label: 'Sour cream', description: 'Cool, tangy, and generous.', artwork: 1 },
+      { label: 'Applesauce', artwork: 0 },
+      { label: 'Sour cream', artwork: 1 },
     ],
   },
   {
     id: 'thickness',
     topic: 'Thickness',
-    title: 'How thick should a latke be?',
+    title: 'Thin or thick?',
     options: [
-      { label: 'Paper-thin and lacy', description: 'More crispy edges, please.', artwork: 2 },
-      { label: 'Thick and hearty', description: 'A substantial potato middle.', artwork: 3 },
+      { label: 'Thin and lacy', artwork: 2 },
+      { label: 'Thick and fluffy', artwork: 3 },
     ],
   },
   {
     id: 'preparation',
     topic: 'Potato prep',
-    title: 'How should the potatoes be prepared?',
+    title: 'How do you grate?',
     options: [
-      { label: 'Coarsely shredded', description: 'Big, distinct strands.', artwork: 4 },
-      { label: 'Finely grated', description: 'A finer, more cohesive texture.', artwork: 5 },
+      { label: 'Coarse shreds', artwork: 4 },
+      { label: 'Fine shreds', artwork: 5 },
     ],
   },
 ];

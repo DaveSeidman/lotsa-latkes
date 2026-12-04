@@ -196,12 +196,12 @@ function VoteForm({ id, onSubmit, open }) {
   }
 
   return (
-    <form className={`poll-content question-wipe ${wipe}`} onSubmit={advance}>
+    <form className={`poll-content vote-form question-wipe ${wipe}`} onSubmit={advance}>
       <p className="question-count">Question {step + 1} of {questions.length}</p>
       <h2 id="poll-title" ref={heading} tabIndex={-1}>{question.title}</h2>
       {deviceOnly && step === 0 && <p className="result-tally">This preview saves your ballot in this browser.</p>}
       <fieldset className="options" key={question.id} aria-labelledby="poll-title">
-        {question.options.map(({ label, description, artwork }, index) => (
+        {question.options.map(({ label, artwork }, index) => (
           <label className="option" key={label}>
             <input type="radio" name={question.id} value={index} required checked={answers[question.id] === index}
               onChange={() => setAnswers((current) => ({ ...current, [question.id]: index }))} />
@@ -210,7 +210,7 @@ function VoteForm({ id, onSubmit, open }) {
               backgroundPosition: `${(artwork % 3) * 50}% ${Math.floor(artwork / 3) * 100}%`,
               backgroundImage: `url(${import.meta.env.BASE_URL}poll-choices.webp)`,
             }} />
-            <span><strong>{label}</strong><small>{description}</small></span>
+            <strong>{label}</strong>
           </label>
         ))}
       </fieldset>
