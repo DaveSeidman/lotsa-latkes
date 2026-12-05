@@ -122,12 +122,6 @@ function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch 
         <div className="title-safe-guide" aria-hidden="true"><span>Title-safe boundary · bottom third</span></div>
       </>}
       <div className="hero-scrim" />
-      <header className="topbar">
-        <span className="wordmark">
-          <img src={assetPath} alt="" />
-          <span>Lotsa Latkes!</span>
-        </span>
-      </header>
       <ShareLink />
       <a className="creator-link" href="https://daveseidman.com" target="_blank" rel="noreferrer">
         madebydave <span aria-hidden="true">↗</span>

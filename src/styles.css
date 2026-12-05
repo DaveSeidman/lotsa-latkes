@@ -32,7 +32,7 @@ p, h1, h2, h3 { margin: 0; }
 .latke-scene canvas { display: block; }
 .hero .latke-scene canvas { touch-action: none !important; cursor: grab; }
 .hero .latke-scene canvas[data-dragging] { cursor: grabbing; }
-.hero[data-poll-open="true"] :is(.topbar, .hero-copy, .site-share, .creator-link) { opacity: 0; pointer-events: none; }
+.hero[data-poll-open="true"] :is(.hero-copy, .site-share, .creator-link) { opacity: 0; pointer-events: none; }
 .hero[data-poll-open="true"] .hero-copy button { pointer-events: none; }
 .debug-legend {
   position: absolute;
@@ -118,20 +118,7 @@ p, h1, h2, h3 { margin: 0; }
 .site-share input { width: min(42vw, 240px); min-width: 0; padding: 4px 6px; border: 1px solid #d9cdbb; border-radius: 5px; color: var(--soft-ink); background: #fffdf8; font-size: .75rem; }
 .site-share [role="status"] { font-size: .74rem; font-weight: 600; }
 .creator-link { text-decoration: none; }
-.topbar {
-  position: relative;
-  width: min(100% - 6.5vw, 1420px);
-  margin-inline: auto;
-  min-height: 74px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  pointer-events: none;
-}
 .hero-copy > button { pointer-events: auto; }
-.wordmark { display: inline-flex; align-items: center; gap: 10px; font: 800 1.03rem var(--display); color: var(--ink); }
-.wordmark img { width: 29px; height: 29px; object-fit: contain; filter: drop-shadow(0 2px 2px #6f3c1726); transform: rotate(-14deg); }
 .hero-copy {
   position: absolute;
   top: 37%;
@@ -362,7 +349,6 @@ input:checked + .radio-mark { border: 5px solid var(--blue); }
 }
 .fallback-stack img { width: 34%; transform: translateX(-50%) scaleY(.36); }
 @media (max-width: 710px) {
-  .topbar { min-height: 64px; width: calc(100% - 28px); }
   .hero-copy { top: 41%; }
   .desktop-break { display: none; }
   .hero-scrim { background: radial-gradient(ellipse 76% 30% at 50% 42%, #fff 24%, #ffffffbd 67%, transparent 100%); }
@@ -374,7 +360,6 @@ input:checked + .radio-mark { border: 5px solid var(--blue); }
   .chart { height: clamp(92px, 27dvh, 195px); }
 }
 @media (max-height: 490px) {
-  .topbar { min-height: 45px; }
   .hero-copy { top: 45%; }
   h1 { font-size: clamp(2.56rem, 16vh, 6.5rem); }
   .hero-copy .button { margin-top: .7rem; }
