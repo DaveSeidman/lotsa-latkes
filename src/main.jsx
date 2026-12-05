@@ -265,7 +265,7 @@ function Results({ tally, reduced, onEdit }) {
 
   return (
     <section className="poll-content result-content">
-      <h2 id="poll-title" className="poll-title" ref={heading} tabIndex={-1}>The latkes have spoken.</h2>
+      <h2 id="poll-title" className="poll-title results-title" ref={heading} tabIndex={-1}>The latkes have spoken.</h2>
       <p className="result-tally">
         {tally.total.toLocaleString()} {tally.total === 1 ? 'ballot' : 'ballots'} counted. One latke is about 10%.
       </p>

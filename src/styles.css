@@ -248,6 +248,10 @@ h1 {
   letter-spacing: -.058em;
   font-weight: 875;
 }
+.result-content .results-title {
+  font-size: clamp(1rem, 7vw, 3.25rem);
+  white-space: nowrap;
+}
 .poll-title:focus { outline: none; }
 .change-votes { margin-top: 12px; }
 .options {
@@ -378,7 +382,8 @@ input:checked + .radio-mark { border: 5px solid var(--blue); }
   .question-count { margin-bottom: 4px; }
   .option { min-height: 44px; padding: 7px 11px; }
   .options { margin-top: 10px; }
-  .result-content h2 { font-size: clamp(1.66rem, 7.8dvh, 2.25rem); }
+  .result-content .poll-title { font-size: clamp(1.66rem, 7.8dvh, 2.25rem); }
+  .result-content .results-title { font-size: clamp(1rem, min(7vw, 7.8dvh), 2.25rem); }
   .chart { height: clamp(62px, 23dvh, 94px); }
   .result-card { padding: 7px; }
   .chart-labels strong { font-size: 1.66rem; }
