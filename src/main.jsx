@@ -143,8 +143,9 @@ function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch 
   );
 }
 
-function VoteForm({ id, onSubmit, open }) {
-  const [answers, setAnswers] = useState({});
+function VoteForm({ id, onSubmit, onCancel, open, initialAnswers }) {
+  const [answers, setAnswers] = useState(initialAnswers ?? {});
+  const editing = Boolean(initialAnswers);
   const [step, setStep] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -185,7 +186,7 @@ function VoteForm({ id, onSubmit, open }) {
       onSubmit(await requestPoll('', {
         method: 'POST',
         headers: { 'Content-Type': ballotContentType },
-        body: JSON.stringify({ id, answers }),
+        body: JSON.stringify({ id, answers, replace: editing }),
       }));
     } catch (failure) {
       const message = failure instanceof SyntaxError || failure instanceof TypeError
@@ -198,7 +199,7 @@ function VoteForm({ id, onSubmit, open }) {
   return (
     <form className={`poll-content vote-form question-wipe ${wipe}`} onSubmit={advance}>
       <p className="question-count">Question {step + 1} of {questions.length}</p>
-      <h2 id="poll-title" ref={heading} tabIndex={-1}>{question.title}</h2>
+      <h2 id="poll-title" className="poll-title" ref={heading} tabIndex={-1}>{question.title}</h2>
       {deviceOnly && step === 0 && <p className="result-tally">This preview saves your ballot in this browser.</p>}
       <fieldset className="options" key={question.id} aria-labelledby="poll-title">
         {question.options.map(({ label, artwork }, index) => (
@@ -215,10 +216,11 @@ function VoteForm({ id, onSubmit, open }) {
         ))}
       </fieldset>
       <div className="form-actions">
+        {editing && step === 0 && <button className="button secondary" type="button" onClick={onCancel}>Cancel</button>}
         {step > 0 && <button type="button" className="button secondary" disabled={busy}
           onClick={() => moveTo(step - 1)}>Back</button>}
         <button className="button primary" type="submit" disabled={busy || answers[question.id] === undefined}>
-          {busy ? 'Counting your ballot…' : finished ? 'Submit my ballot' : 'Continue'}
+          {busy ? 'Counting your ballot…' : finished ? (editing ? 'Save changes' : 'Submit my ballot') : 'Continue'}
           <Icon type={finished ? 'check' : 'next'} size={17} />
         </button>
       </div>
@@ -252,7 +254,7 @@ function ResultCard({ question, counts, total, reduced }) {
   );
 }
 
-function Results({ tally, reduced }) {
+function Results({ tally, reduced, onEdit }) {
   const [selected, setSelected] = useState(0);
   const heading = useRef(null);
   const question = questions[selected];
@@ -263,7 +265,7 @@ function Results({ tally, reduced }) {
 
   return (
     <section className="poll-content result-content">
-      <h2 id="poll-title" ref={heading} tabIndex={-1}>The latkes have spoken.</h2>
+      <h2 id="poll-title" className="poll-title" ref={heading} tabIndex={-1}>The latkes have spoken.</h2>
       <p className="result-tally">
         {tally.total.toLocaleString()} {tally.total === 1 ? 'ballot' : 'ballots'} counted. One latke is about 10%.
       </p>
@@ -275,16 +277,17 @@ function Results({ tally, reduced }) {
       </div>
       <ResultCard key={question.id} question={question} counts={tally.counts[question.id]}
         total={tally.total} reduced={reduced} />
+      {tally.answers && <button className="button secondary change-votes" type="button" onClick={onEdit}>Change my votes</button>}
     </section>
   );
 }
 
-function DeviceBallot({ tally }) {
+function DeviceBallot({ tally, onEdit }) {
   const heading = useRef(null);
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);
   return (
     <section className="poll-content result-content">
-      <h2 id="poll-title" ref={heading} tabIndex={-1}>Your latke ballot</h2>
+      <h2 id="poll-title" className="poll-title" ref={heading} tabIndex={-1}>Your latke ballot</h2>
       <p className="result-tally">Saved on this browser. Shared results are offline.</p>
       <dl className="device-ballot">
         {questions.map((question) => (
@@ -294,6 +297,7 @@ function DeviceBallot({ tally }) {
           </div>
         ))}
       </dl>
+      <button className="button secondary change-votes" type="button" onClick={onEdit}>Change my votes</button>
     </section>
   );
 }
@@ -302,6 +306,7 @@ function App() {
   const [id] = useState(ballotId);
   const [tally, setTally] = useState(null);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [debug, setDebug] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(() => new URLSearchParams(window.location.search).get('controls') === '1');
   const [batch, setBatch] = useState(0);
@@ -312,6 +317,7 @@ function App() {
   const voted = Boolean(tally?.voted);
 
   useEffect(() => {
+    if (editing) return;
     const controller = new AbortController();
     let active = true;
     async function refresh() {
@@ -335,7 +341,7 @@ function App() {
       window.removeEventListener('focus', onFocus);
       clearInterval(interval);
     };
-  }, [id, voted]);
+  }, [id, voted, editing]);
 
   useEffect(() => {
     function shortcuts(event) {
@@ -354,6 +360,12 @@ function App() {
     return () => window.removeEventListener('keydown', shortcuts);
   }, []);
 
+  function closePoll() {
+    if (dialog.current.open) return;
+    setOpen(false);
+    setEditing(false);
+  }
+
   function showPoll() {
     dialog.current.showModal();
     setOpen(true);
@@ -364,12 +376,18 @@ function App() {
       <Hero reduced={reduced} voted={voted} onOpen={showPoll} pollOpen={open}
         debug={debug} camera={camera} physics={physics} batch={batch} />
       {!open && <LatkeControls store={store} visible={controlsVisible} />}
-      <dialog ref={dialog} className="poll-dialog" aria-labelledby="poll-title" onClose={() => setOpen(dialog.current.open)}>
+      <dialog ref={dialog} className="poll-dialog" aria-labelledby="poll-title" onClose={closePoll}>
         <button className="dialog-close" type="button" aria-label="Close poll" onClick={() => dialog.current.close()}>
           <Icon type="close" size={20} />
         </button>
-        {voted ? open && (deviceOnly ? <DeviceBallot tally={tally} /> : <Results tally={tally} reduced={reduced} />)
-          : <VoteForm id={id} open={open} onSubmit={setTally} />}
+        {voted && !editing ? open && (deviceOnly
+          ? <DeviceBallot tally={tally} onEdit={() => setEditing(true)} />
+          : <Results tally={tally} reduced={reduced} onEdit={() => setEditing(true)} />)
+          : <VoteForm id={id} open={open} initialAnswers={editing ? tally.answers : null}
+              onCancel={() => setEditing(false)} onSubmit={(result) => {
+                setTally(result);
+                setEditing(false);
+              }} />}
         {open && <LatkeControls store={store} visible={controlsVisible} inQuiz />}
       </dialog>
     </>

@@ -17,8 +17,11 @@ function getLocalBallot() {
 
 export async function requestPoll(query, init) {
   if (deviceOnly) {
-    if (init?.method === 'POST' && !getLocalBallot()) {
-      localBallot = JSON.parse(init.body).answers;
+    const ballot = init?.method === 'POST' ? JSON.parse(init.body) : null;
+    const saved = getLocalBallot();
+    if (ballot?.replace && !saved) throw new Error('This ballot could not be found.');
+    if (ballot && (!saved || ballot.replace)) {
+      localBallot = ballot.answers;
       try {
         localStorage.setItem(key, JSON.stringify(localBallot));
       } catch {
@@ -28,6 +31,7 @@ export async function requestPoll(query, init) {
     const answers = getLocalBallot();
     return {
       voted: Boolean(answers),
+      answers,
       total: Number(Boolean(answers)),
       counts: Object.fromEntries(questions.map(({ id, options }) => [
         id, options.map((_, index) => Number(answers?.[id] === index)),
@@ -36,6 +40,7 @@ export async function requestPoll(query, init) {
   }
 
   const response = await fetch((endpoint || '/api/poll') + query, {
+    cache: 'no-store',
     ...init,
     ...(endpoint ? { credentials: 'omit' } : {}),
   });

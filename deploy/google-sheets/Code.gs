@@ -42,7 +42,9 @@ function tally_(rows, id) {
   for (const row of valid) {
     QUESTIONS.forEach((key, i) => counts[key][row[i + 1]]++);
   }
-  return { total: valid.length, voted: valid.some((row) => row[0] === id), counts };
+  const ballot = valid.find((row) => row[0] === id);
+  const answers = ballot ? Object.fromEntries(QUESTIONS.map((key, i) => [key, ballot[i + 1]])) : null;
+  return { total: valid.length, voted: Boolean(ballot), answers, counts };
 }
 
 function fingerprint_(id) {
@@ -84,12 +86,18 @@ function doPost(event) {
     lock.waitLock(5000);
     const sheet = ballotSheet_();
     const rows = readRows_(sheet);
-    if (!rows.some((row) => row[0] === id)) {
-      const row = [id, ...QUESTIONS.map((key) => ballot.answers[key])];
+    const index = rows.findIndex((row) => row[0] === id);
+    const answers = QUESTIONS.map((key) => ballot.answers[key]);
+    if (ballot.replace === true) {
+      if (index < 0) return json_({ error: 'This ballot could not be found.' });
+      sheet.getRange(index + 2, 2, 1, answers.length).setValues([answers]);
+      rows[index] = [id, ...answers];
+    } else if (index < 0) {
+      const row = [id, ...answers];
       sheet.appendRow(row);
-      SpreadsheetApp.flush();
       rows.push(row);
     }
+    SpreadsheetApp.flush();
     return json_(tally_(rows, id));
   } catch (error) {
     console.error(error.message);

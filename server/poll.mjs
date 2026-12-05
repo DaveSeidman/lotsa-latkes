@@ -25,7 +25,7 @@ async function readBallot(request) {
         && ballot.answers[id] >= 0 && ballot.answers[id] < options.length)) {
     return null;
   }
-  return { id: ballot.id.toLowerCase(), answers: questions.map(({ id }) => ballot.answers[id]) };
+  return { id: ballot.id.toLowerCase(), replace: ballot.replace === true, answers: questions.map(({ id }) => ballot.answers[id]) };
 }
 
 function prepareDatabase(database) {
@@ -38,30 +38,35 @@ function prepareDatabase(database) {
   const insert = database.prepare(
     `INSERT INTO ballots_v3 (id, ${columns.join(', ')}) VALUES (?, ${placeholders}) ON CONFLICT(id) DO NOTHING`,
   );
-  const find = database.prepare('SELECT 1 FROM ballots_v3 WHERE id = ?');
+  const replace = database.prepare(
+    `UPDATE ballots_v3 SET ${columns.map((column) => `${column} = ?`).join(', ')} WHERE id = ?`,
+  );
+  const find = database.prepare(`SELECT ${columns.join(', ')} FROM ballots_v3 WHERE id = ?`);
   const totals = questions.flatMap(({ id, options }) => options.map((_, index) =>
     `COALESCE(SUM(CASE WHEN ${id} = ${index} THEN 1 ELSE 0 END), 0) AS ${id}_${index}`));
   const aggregate = database.prepare(`SELECT COUNT(*) AS total, ${totals.join(', ')} FROM ballots_v3`);
 
-  function results(voted) {
+  function results(id) {
+    const answers = id && find.get(id);
     const tally = aggregate.get();
     return {
       total: tally.total,
-      voted,
+      voted: Boolean(answers),
+      answers: answers || null,
       counts: Object.fromEntries(questions.map(({ id, options }) => [
         id, options.map((_, index) => tally[`${id}_${index}`]),
       ])),
     };
   }
 
-  return { find, insert, results };
+  return { insert, replace, results };
 }
 
 export function createPollHandler(databasePath = process.env.LATKES_DB || resolve('data/poll.sqlite')) {
   mkdirSync(dirname(databasePath), { recursive: true });
   const database = new DatabaseSync(databasePath);
   database.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
-  const { find, insert, results } = prepareDatabase(database);
+  const { insert, replace, results } = prepareDatabase(database);
 
   return async function handlePoll(request, response, next) {
     const url = new URL(request.url, 'http://localhost');
@@ -77,13 +82,19 @@ export function createPollHandler(databasePath = process.env.LATKES_DB || resolv
     try {
       if (request.method === 'GET') {
         const id = url.searchParams.get('ballot') || '';
-        return json(response, 200, results(ballotIdPattern.test(id) && Boolean(find.get(id.toLowerCase()))));
+        return json(response, 200, results(ballotIdPattern.test(id) ? id.toLowerCase() : null));
       }
       if (request.method === 'POST') {
         const ballot = await readBallot(request).catch(() => null);
         if (!ballot) return json(response, 400, { error: 'Choose one answer for every question.' });
-        insert.run(ballot.id, ...ballot.answers);
-        return json(response, 200, results(true));
+        if (ballot.replace) {
+          if (!replace.run(...ballot.answers, ballot.id).changes) {
+            return json(response, 404, { error: 'This ballot could not be found.' });
+          }
+        } else {
+          insert.run(ballot.id, ...ballot.answers);
+        }
+        return json(response, 200, results(ballot.id));
       }
       response.setHeader('Allow', 'GET, POST');
       return json(response, 405, { error: 'Unsupported request method.' });
