@@ -7,7 +7,7 @@ import {
   Plane, PlaneGeometry, Raycaster, ShadowMaterial, Sphere, SphereGeometry, SRGBColorSpace, TorusGeometry,
   TextureLoader, Vector2, Vector3,
 } from 'three';
-import { defaultPhysics, makeWorld, poleHeight, randomSource, resizeWorld, shoulderHeight, shoulderRadius, shoulderSides, sides, stepTime, stepWorld, worldIsMoving, worldWidth } from './physics';
+import { blast, defaultPhysics, makeWorld, poleHeight, randomSource, resizeWorld, shoulderHeight, shoulderRadius, shoulderSides, sides, stepTime, stepWorld, worldIsMoving, worldWidth } from './physics';
 import { makeCrumbMesh, makePotatoShreds, posePotatoShreds } from './potatoShreds';
 import { HeroLens } from './HeroLens';
 import { makeLatkeDebug } from './LatkeDebug';
@@ -21,6 +21,9 @@ const environmentPath = import.meta.env.BASE_URL + 'kiara-interior.hdr';
 // Keep the rendered edge smooth independently of the number of physics points.
 const rimSegments = 72;
 const stackScale = 10;
+const promoBatchSize = 20;
+const promoPeriod = 5;
+const promoExitDuration = 1.2;
 const stackDropDuration = 0.95;
 const stackDropStagger = 0.24;
 const profile = [
@@ -30,11 +33,12 @@ const profile = [
 ];
 const last = 1 + profile.length * rimSegments;
 
-function makeCyclorama(floor, height) {
+function makeCyclorama(floor, height, promo = false) {
   const width = 36;
   const radius = 3;
+  const frontZ = promo ? 48 : 14;
   const curveStart = -10.5;
-  const path = [{ y: floor, z: 14 }, { y: floor, z: curveStart }];
+  const path = [{ y: floor, z: frontZ }, { y: floor, z: curveStart }];
   for (let i = 1; i <= 24; i++) {
     const angle = i / 24 * Math.PI * 0.5;
     path.push({ y: floor + radius * (1 - Math.cos(angle)), z: curveStart - radius * Math.sin(angle) });
@@ -64,11 +68,12 @@ function makeCyclorama(floor, height) {
   geometry.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  const backdrop = new Mesh(geometry, new MeshBasicMaterial({ vertexColors: true }));
-  const shadowCatcher = new Mesh(new PlaneGeometry(width, 14 - curveStart), new ShadowMaterial({
+  const backdrop = new Mesh(geometry, new MeshBasicMaterial({ vertexColors: true, depthWrite: !promo }));
+  if (promo) backdrop.renderOrder = -1;
+  const shadowCatcher = new Mesh(new PlaneGeometry(width, frontZ - curveStart), new ShadowMaterial({
     color: '#443a30', opacity: 0.52, depthWrite: false,
   }));
-  shadowCatcher.position.set(0, floor + 0.012, (14 + curveStart) * 0.5);
+  shadowCatcher.position.set(0, floor + 0.012, (frontZ + curveStart) * 0.5);
   shadowCatcher.rotation.x = -Math.PI / 2;
   shadowCatcher.receiveShadow = true;
   const stage = new Group();
@@ -321,6 +326,7 @@ function showCrumbs(group, body, visual) {
       visual.crumbs.push(mesh);
       group.add(mesh);
     }
+    mesh.visible = true;
     mesh.position.set(crumb.x, crumb.y, crumb.z);
     mesh.scale.setScalar(crumb.size);
     mesh.rotation.set(crumb.angle * 0.79, crumb.angle * 0.65, crumb.angle);
@@ -364,13 +370,13 @@ function mixPose(target, previous, current, alpha) {
   return target;
 }
 
-function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
+function World({ stacks, reduced, debug, cameraSettings, physics, onReady, promoClock, promoBatch = 0 }) {
   const { camera, size, gl, scene, invalidate } = useThree();
   const grab = useRef(null);
   const physicsRef = useRef(physics);
   const dimensions = useRef(size);
   const simulation = useRef(null);
-  const seed = useRef(Math.floor(Math.random() * 0x100000000));
+  const seed = useRef(promoClock ? 2119 + promoBatch * 763 : Math.floor(Math.random() * 0x100000000));
   const map = useLoader(TextureLoader, texturePath);
   const environment = useLoader(HDRLoader, environmentPath);
   const { fieldOfView, cameraHeight, downwardAngle } = cameraSettings;
@@ -451,7 +457,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
     const { width, height: pixelHeight } = dimensions.current;
     if (!width || !pixelHeight) return;
     const height = stackHeight ?? pixelHeight * worldWidth / width;
-    const world = makeWorld(height, stacks, seed.current, physicsRef.current);
+    const world = makeWorld(height, stacks, seed.current, physicsRef.current, promoClock ? promoBatchSize : undefined);
     const shadowTexture = makeShadowTexture();
     const shadowGeometry = new PlaneGeometry(1, 1);
     const bubbleGeometry = new SphereGeometry(1, 8, 5);
@@ -503,17 +509,19 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
         if (level < left) drops[level].delay = order++ * stackDropStagger;
         if (level < right) drops[left + level].delay = order++ * stackDropStagger;
       }
-    } else {
+    } else if (!promoClock) {
       const warmup = reduced ? 1290 : 39;
       for (let i = 0; i < warmup && worldIsMoving(world); i++) stepWorld(world);
     }
-    const debugTools = stacks ? null : makeLatkeDebug(world.bodies, visuals);
-    const floorMesh = stacks ? null : makeCyclorama(world.floor, height);
-    if (floorMesh) {
-      group.add(floorMesh, debugTools.group);
-    }
+    const debugTools = stacks || promoClock ? null : makeLatkeDebug(world.bodies, visuals);
+    const floorMesh = stacks || (promoClock && promoBatch !== 0) ? null : makeCyclorama(world.floor, height, Boolean(promoClock));
+    const rootGroup = new Group();
+    rootGroup.add(group);
+    if (floorMesh) rootGroup.add(floorMesh);
+    if (debugTools) rootGroup.add(debugTools.group);
     simulation.current = {
-      world, group, visuals, debugTools, floorMesh, dragMarker, debug: false,
+      world, rootGroup, group, visuals, debugTools, floorMesh, dragMarker, debug: false,
+      promoTurn: -1,
       drops, stackElapsed: 0, stackStarted: false,
       previous: world.bodies.map(newPose),
       rendered: world.bodies.map(newPose),
@@ -554,10 +562,10 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       markerCore.geometry.dispose();
       markerCore.material.dispose();
     };
-  }, [gl, invalidate, map, reduced, stacks, stackHeight]);
+  }, [gl, invalidate, map, promoBatch, promoClock, reduced, stacks, stackHeight]);
 
   useLayoutEffect(() => {
-    if (stacks) return;
+    if (stacks || promoClock) return;
     const canvas = gl.domElement;
     const raycaster = new Raycaster();
     const mouse = new Vector2();
@@ -577,7 +585,17 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       aim(event);
       const { visuals, world } = simulation.current;
       const hit = raycaster.intersectObjects(visuals.map((visual) => visual.mesh), false)[0];
-      if (!hit) return;
+      if (!hit) {
+        // Empty space: nothing to grab, but a tap here still sets off a blast on release.
+        plane.constant = 0;
+        if (!raycaster.ray.intersectPlane(plane, hitPoint)) return;
+        press = {
+          body: null, id: event.pointerId, planeZ: 0,
+          startX: event.clientX, startY: event.clientY, x: hitPoint.x, y: hitPoint.y,
+        };
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
       const bodyIndex = visuals.findIndex((visual) => visual.mesh === hit.object);
       const body = world.bodies[bodyIndex];
       // Pick the nearest physical point so a grip near the rim can lift that edge.
@@ -616,6 +634,11 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       const dx = event.clientX - press.startX;
       const dy = event.clientY - press.startY;
       if (dx * dx + dy * dy < 25) return;
+      if (!press.body) {
+        // A drag across empty space isn't a tap.
+        press = null;
+        return;
+      }
       plane.constant = -press.planeZ;
       aim(event);
       if (!raycaster.ray.intersectPlane(plane, hitPoint)) return;
@@ -626,7 +649,15 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       kick();
     }
     function release(event) {
-      if (press?.id === event.pointerId) press = null;
+      if (press?.id === event.pointerId) {
+        // Released before dragging far enough to grab: treat it as a tap.
+        if (event.type === 'pointerup' && simulation.current) {
+          blast(simulation.current.world, press.x, press.y, press.planeZ);
+          if (reduced) simulation.current.releasing = true;
+          kick();
+        }
+        press = null;
+      }
       if (!grab.current || grab.current.id !== event.pointerId) {
         if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
         return;
@@ -657,7 +688,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       canvas.removeEventListener('pointercancel', release);
       canvas.removeEventListener('lostpointercapture', release);
     };
-  }, [camera, gl, invalidate, reduced, stacks]);
+  }, [camera, gl, invalidate, promoClock, reduced, stacks]);
 
   const mount = useRef();
   useFrame((_, delta) => {
@@ -667,10 +698,40 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       active.ready = true;
       onReady?.();
     }
-    const { world, group, visuals, debugTools, previous, rendered } = active;
-    if (group.parent !== mount.current) {
+    const { world, rootGroup, group, visuals, debugTools, previous, rendered } = active;
+    if (rootGroup.parent !== mount.current) {
       mount.current.clear();
-      mount.current.add(group);
+      mount.current.add(rootGroup);
+    }
+    if (promoClock) {
+      const localTime = promoClock.current - promoBatch * promoPeriod;
+      const turn = Math.floor(localTime / (2 * promoPeriod));
+      const phase = localTime - turn * 2 * promoPeriod;
+      group.visible = localTime >= 0 && phase < promoPeriod + promoExitDuration;
+      if (!group.visible) return;
+      if (turn !== active.promoTurn) {
+        if (active.promoTurn >= 0) {
+          const fresh = makeWorld(world.height, undefined, seed.current, world.settings, promoBatchSize);
+          Object.assign(world, fresh);
+          world.bodies.forEach((body, index) => {
+            mixPose(previous[index], body, body, 1);
+            visuals[index].sleeping = false;
+            for (const crumb of visuals[index].crumbs) crumb.visible = false;
+          });
+        }
+        active.promoTurn = turn;
+        active.dirty = true;
+        active.debt = 0;
+        group.position.y = 0;
+        for (const visual of visuals) visual.shadow.visible = true;
+      }
+      if (phase >= promoPeriod) {
+        const seconds = phase - promoPeriod;
+        // Release the finished pile as the other slot begins its next rain.
+        group.position.y = -0.45 * seconds - 0.95 * world.settings.gravity * seconds ** 2;
+        for (const visual of visuals) visual.shadow.visible = false;
+        return;
+      }
     }
     if (stacks) {
       if (reduced) return;
@@ -788,9 +849,19 @@ class CanvasBoundary extends Component {
   }
 }
 
+function PromoClock({ time }) {
+  const { invalidate } = useThree();
+  useFrame((_, delta) => {
+    time.current += Math.min(delta, 0.045);
+    invalidate();
+  }, -1);
+  return null;
+}
+
 export function LatkeScene({
-  stacks, reduced, softened = false, debug = false, cameraSettings = defaultCamera, physics = defaultPhysics, onReady,
+  stacks, reduced, promo = false, softened = false, debug = false, cameraSettings = defaultCamera, physics = defaultPhysics, onReady,
 }) {
+  const promoTime = useRef(0);
   const [dpr, setDpr] = useState(() => {
     const mobile = typeof window !== 'undefined'
       && (window.innerWidth < 760 || window.matchMedia('(pointer: coarse)').matches);
@@ -838,8 +909,12 @@ export function LatkeScene({
             : <HeroKeyLight />}
           <directionalLight position={[5, -3, 5]} color="#fff8ec" intensity={stacks ? 1.12 : 0.92} />
           <Suspense fallback={null}>
-            <World stacks={stacks} reduced={reduced} debug={debug} cameraSettings={cameraSettings} physics={physics} onReady={onReady} />
-            {!stacks && <HeroLens softened={softened} reduced={reduced} debug={debug} settings={cameraSettings} />}
+            {promo ? <>
+              <PromoClock time={promoTime} />
+              <World promoClock={promoTime} cameraSettings={cameraSettings} physics={physics} />
+              <World promoClock={promoTime} promoBatch={1} cameraSettings={cameraSettings} physics={physics} />
+            </> : <World stacks={stacks} reduced={reduced} debug={debug} cameraSettings={cameraSettings} physics={physics} onReady={onReady} />}
+            {!stacks && <HeroLens promo={promo} softened={softened} reduced={reduced} debug={debug} settings={cameraSettings} />}
           </Suspense>
         </Canvas>
       </CanvasBoundary>

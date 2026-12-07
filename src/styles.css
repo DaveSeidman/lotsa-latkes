@@ -31,6 +31,7 @@ p, h1, h2, h3 { margin: 0; }
 .latke-scene, .hero-scrim { position: absolute; inset: 0; }
 .latke-scene canvas { display: block; }
 .hero .latke-scene canvas { touch-action: none !important; cursor: grab; }
+.hero.promo .latke-scene canvas { cursor: default; }
 .hero .latke-scene canvas[data-dragging] { cursor: grabbing; }
 .hero[data-poll-open="true"] :is(.hero-copy, .site-share, .creator-link) { opacity: 0; pointer-events: none; }
 .hero[data-poll-open="true"] .hero-copy button { pointer-events: none; }

@@ -164,7 +164,7 @@ function heroScale(height) {
   return clamp(Math.sqrt(height / 10) * tallViewport, 0.57, 2.2);
 }
 
-export function makeWorld(height, stacks, seed = 73, settings = defaultPhysics) {
+export function makeWorld(height, stacks, seed = 73, settings = defaultPhysics, count = heroLatkeCount) {
   const random = randomSource(stacks ? 399 : seed);
   const floor = -height / 2 + 0.26;
   const bodies = [];
@@ -184,14 +184,14 @@ export function makeWorld(height, stacks, seed = 73, settings = defaultPhysics) 
   } else {
     // Spread the batch across the width, then shuffle where each drop starts.
     // Each interval contributes once without creating fixed vertical lanes.
-    const spawnPositions = Array.from({ length: heroLatkeCount }, (_, i) =>
-      (i + random()) / heroLatkeCount * 2 - 1);
+    const spawnPositions = Array.from({ length: count }, (_, i) =>
+      (i + random()) / count * 2 - 1);
     for (let i = spawnPositions.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
       [spawnPositions[i], spawnPositions[j]] = [spawnPositions[j], spawnPositions[i]];
     }
     const spacing = 0.185 + height * 0.032;
-    for (let i = 0; i < heroLatkeCount; i++) {
+    for (let i = 0; i < count; i++) {
       const rx = 1.5 * sizeScale * (0.78 + random() * 0.39);
       const x = spawnPositions[i] * (worldWidth / 2 + wallOverhang - rx);
       const y = height / 2 + rx + 0.08 + (i + random() * 1.75) * spacing;
@@ -964,6 +964,73 @@ export function stepWorld(world, grab) {
   }
   for (const contact of contacts) resolveImpact(contact, world);
   for (const body of bodies) settleBody(body, grab?.body === body);
+}
+
+// A tap sets off a small blast at (x, y): every latke within reach is thrown
+// away from it, harder the closer it is, with an upward bias so a pile on the
+// floor pops up rather than being driven into the ground.
+export const blastSettings = { radius: 3.4, speed: 9.5, lift: 0.75, spin: 11 };
+
+export function blast(world, x, y, z = 0, { radius, speed, lift, spin } = blastSettings) {
+  const reach = radius * world.sizeScale;
+  const { random } = world;
+  const referenceInverseMass = 1 / (1.5 * world.sizeScale) ** 3 / 0.153;
+  for (const body of world.bodies) {
+    const dx = body.hub.x - x;
+    const dy = body.hub.y - y;
+    const length = Math.hypot(dx, dy) || 1;
+    // Measure to the near rim, so a tap just beside a big latke still reaches it.
+    const distance = Math.max(0, length - body.rx * 0.6);
+    if (distance >= reach) continue;
+    const falloff = (1 - distance / reach) ** 1.6;
+    let nx = dx / length;
+    let ny = dy / length + lift;
+    const norm = Math.hypot(nx, ny);
+    nx /= norm;
+    ny /= norm;
+    // Lighter latkes fly further, within limits.
+    const massScale = clamp(Math.sqrt(body.inverseMass / referenceInverseMass), 0.7, 1.3);
+    const kick = speed * falloff * massScale * stepTime;
+    const kickZ = clamp(body.hub.z - z, -1, 1) * kick * 0.3;
+    wakeBody(body);
+    for (const p of body.points) {
+      p.px -= nx * kick;
+      p.py -= ny * kick;
+      p.pz -= kickZ;
+    }
+    // Tumble across the push, with some randomness so neighbours don't spin in lockstep.
+    body.angularVelocity.x += (ny * 0.4 + (random() - 0.5)) * spin * falloff;
+    body.angularVelocity.y += (random() - 0.5) * spin * falloff * 0.6;
+    body.angularVelocity.z += (-nx + (random() - 0.5) * 0.6) * spin * falloff;
+    if (falloff > 0.45) {
+      // Chip the edge nearest the blast.
+      let nearest = 0;
+      let nearestDistance = Infinity;
+      body.ring.forEach((p, i) => {
+        const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+        if (d < nearestDistance) {
+          nearestDistance = d;
+          nearest = i;
+        }
+      });
+      crack(body, nearest, nx * 1.4 * falloff, 0.3 + falloff * 0.5, world);
+    }
+  }
+  // Loose crumbs scatter too.
+  for (const body of world.bodies) {
+    for (const crumb of body.crumbs) {
+      const dx = crumb.x - x;
+      const dy = crumb.y - y;
+      const distance = Math.hypot(dx, dy);
+      if (distance >= reach) continue;
+      const falloff = 1 - distance / reach;
+      const length = distance || 1;
+      crumb.sleeping = false;
+      crumb.vx += dx / length * speed * 0.7 * falloff;
+      crumb.vy += (dy / length + lift) * speed * 0.7 * falloff;
+      crumb.spin += (random() - 0.5) * 20 * falloff;
+    }
+  }
 }
 
 export function worldIsMoving(world) {

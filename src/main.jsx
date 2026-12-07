@@ -390,4 +390,15 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+function Promo() {
+  return (
+    <main className="hero promo">
+      <LatkeScene promo />
+      <div className="hero-scrim" />
+      <div className="hero-copy"><h1>Lotsa Latkes</h1></div>
+    </main>
+  );
+}
+
+const promo = new URLSearchParams(window.location.search).get('promo') === '1';
+createRoot(document.getElementById('root')).render(promo ? <Promo /> : <App />);
