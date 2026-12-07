@@ -1,6 +1,7 @@
 import {
   BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial,
 } from 'three';
+import { wallOverhang, worldWidth } from './physics';
 
 export function makeLatkeDebug(bodies, visuals) {
   const count = bodies.reduce((sum, body) => sum + body.connections.length + 3, 0) + 2;
@@ -69,7 +70,8 @@ export function makeLatkeDebug(bodies, visuals) {
       line(tipX, tipY, tipZ, tipX - dx * back + dy * back * .52, tipY - dy * back - dx * back * .52, tipZ - dz * back);
       line(tipX, tipY, tipZ, tipX - dx * back - dy * back * .52, tipY - dy * back + dx * back * .52, tipZ - dz * back);
     });
-    line(-6, floor, 0, 6, floor, 0);
+    const wall = worldWidth / 2 + wallOverhang;
+    line(-wall, floor, 0, wall, floor, 0);
     if (grab) {
       const p = grab.index < 0 ? grab.body.hub : grab.body.ring[grab.index];
       line(p.x + grab.offsetX, p.y + grab.offsetY, p.z, grab.x, grab.y, p.z);

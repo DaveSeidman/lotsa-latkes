@@ -77,8 +77,8 @@ const fragmentShader = `
     }
     if (background) {
       float height = smoothstep(0.0, 1.0, vUv.y);
-      vec3 floorTone = vec3(0.78, 0.72, 0.63);
-      vec3 topTone = vec3(0.93, 0.92, 0.89);
+      vec3 floorTone = vec3(0.90, 0.65, 0.44);
+      vec3 topTone = vec3(0.70, 0.62, 0.89);
       center = mix(floorTone, topTone, height);
       float softCenterGlow = exp(-dot((vUv - vec2(0.5, 0.43)) * vec2(1.0, 1.45), (vUv - vec2(0.5, 0.43)) * vec2(1.0, 1.45)) * 8.0);
       center += vec3(0.028, 0.026, 0.022) * softCenterGlow;
@@ -104,9 +104,22 @@ const fragmentShader = `
   }
 `;
 
-export function HeroLens({ softened, debug, settings }) {
+const quizBlurDuration = 320;
+
+export function HeroLens({ softened, reduced, debug, settings }) {
   const { gl, size, camera, scene, invalidate } = useThree();
   const pipeline = useRef(null);
+  const targetBlur = softened ? settings.quizBlur : 0;
+  const quizBlur = useRef({ value: targetBlur, from: targetBlur, to: targetBlur, start: 0 });
+
+  useLayoutEffect(() => {
+    const blur = quizBlur.current;
+    if (reduced) blur.value = targetBlur;
+    blur.from = blur.value;
+    blur.to = targetBlur;
+    blur.start = performance.now();
+    invalidate();
+  }, [invalidate, reduced, targetBlur]);
 
   useLayoutEffect(() => {
     const dpr = gl.getPixelRatio();
@@ -151,7 +164,7 @@ export function HeroLens({ softened, debug, settings }) {
     display.add(new Mesh(geometry, material));
     const displayCamera = new OrthographicCamera();
     const previousBackground = scene.background;
-    scene.background = new Color('#f7f6f2').multiplyScalar(2.75);
+    scene.background = new Color('#dfcff4').multiplyScalar(1.8);
     pipeline.current = { target, display, displayCamera, material };
     invalidate();
 
@@ -166,7 +179,7 @@ export function HeroLens({ softened, debug, settings }) {
 
   useLayoutEffect(() => {
     invalidate();
-  }, [debug, invalidate, settings, softened]);
+  }, [debug, invalidate, settings]);
 
   useFrame(() => {
     if (!pipeline.current) {
@@ -183,7 +196,14 @@ export function HeroLens({ softened, debug, settings }) {
     material.uniforms.grainTime.value += 0.016;
     material.uniforms.focusDepth.value = settings.focusDepth;
     material.uniforms.focusFalloff.value = settings.focusFalloff;
-    material.uniforms.overlayBlur.value = softened ? settings.quizBlur * dpr : 0;
+    const blur = quizBlur.current;
+    if (blur.value !== blur.to) {
+      const progress = Math.min(1, (performance.now() - blur.start) / quizBlurDuration);
+      const eased = progress * progress * (3 - 2 * progress);
+      blur.value = progress === 1 ? blur.to : blur.from + (blur.to - blur.from) * eased;
+      if (progress < 1) invalidate();
+    }
+    material.uniforms.overlayBlur.value = blur.value * dpr;
     material.uniforms.showDepthBlur.value = debug ? 0 : 1;
     gl.setRenderTarget(target);
     gl.render(scene, camera);

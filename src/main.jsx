@@ -12,6 +12,7 @@ const assetPath = import.meta.env.BASE_URL + 'latke.webp';
 
 function Icon({ type, size = 18 }) {
   const paths = {
+    external: <path d="M6 18 18 6M8 6h10v10" />,
     close: <path d="m6 6 12 12M18 6 6 18" />,
     next: <path d="M4 12h15m-6-6 6 6-6 6" />,
     check: <path d="m5 12 4 4 10-10" />,
@@ -124,7 +125,8 @@ function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch 
       <div className="hero-scrim" />
       <ShareLink />
       <a className="creator-link" href="https://daveseidman.com" target="_blank" rel="noreferrer">
-        madebydave <span aria-hidden="true">↗</span>
+        <span><strong>made</strong>by<strong>dave</strong></span>
+        <Icon type="external" size={14} />
       </a>
       <div className="hero-copy">
         <h1>Lotsa Latkes!</h1>

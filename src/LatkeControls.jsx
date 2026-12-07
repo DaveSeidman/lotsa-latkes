@@ -3,14 +3,14 @@ import { defaultPhysics } from './physics';
 
 export const defaultCamera = {
   fieldOfView: 29,
-  cameraHeight: 2.08,
-  downwardAngle: 15,
-  focusDepth: -0.8,
-  focusFalloff: 3.54,
-  blurSize: 9.5,
+  cameraHeight: 3.2,
+  downwardAngle: 19,
+  focusDepth: -0.6,
+  focusFalloff: 4.2,
+  blurSize: 13,
   bloomStrength: 1.4,
   bloomThreshold: 0.32,
-  quizBlur: 4.6,
+  quizBlur: 20,
 };
 
 export function useLatkeControls(onReset) {

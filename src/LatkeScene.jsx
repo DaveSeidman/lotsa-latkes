@@ -7,7 +7,7 @@ import {
   Plane, PlaneGeometry, Raycaster, ShadowMaterial, Sphere, SphereGeometry, SRGBColorSpace, TorusGeometry,
   TextureLoader, Vector2, Vector3,
 } from 'three';
-import { defaultPhysics, makeWorld, poleHeight, randomSource, resizeWorld, shoulderHeight, shoulderRadius, shoulderSides, sides, stepTime, stepWorld, worldWidth } from './physics';
+import { defaultPhysics, makeWorld, poleHeight, randomSource, resizeWorld, shoulderHeight, shoulderRadius, shoulderSides, sides, stepTime, stepWorld, worldIsMoving, worldWidth } from './physics';
 import { makeCrumbMesh, makePotatoShreds, posePotatoShreds } from './potatoShreds';
 import { HeroLens } from './HeroLens';
 import { makeLatkeDebug } from './LatkeDebug';
@@ -18,7 +18,8 @@ const tau = Math.PI * 2;
 const bubbleNormalAxis = new Vector3(0, 0, 1);
 const texturePath = import.meta.env.BASE_URL + 'latke.webp';
 const environmentPath = import.meta.env.BASE_URL + 'kiara-interior.hdr';
-const rimSegments = sides * 3;
+// Keep the rendered edge smooth independently of the number of physics points.
+const rimSegments = 72;
 const stackScale = 10;
 const stackDropDuration = 0.95;
 const stackDropStagger = 0.24;
@@ -44,8 +45,8 @@ function makeCyclorama(floor, height) {
   const positions = [];
   const colors = [];
   const indices = [];
-  const front = new Color('#f7f6f2');
-  const back = new Color('#d8cdbd');
+  const front = new Color('#f7cda2');
+  const back = new Color('#c8b9ea');
   path.forEach(({ y, z }, row) => {
     const gradient = row === 0 ? 0 : row === 1 ? 0.34
       : 0.34 + ((row - 1) / (path.length - 2)) * 0.66;
@@ -235,10 +236,11 @@ function showSkin(body, visual, index, floor, stack) {
   uv.setXY(last, 0.5, 0.5);
 
   for (let i = 0; i < rimSegments; i++) {
-    const pIndex = Math.floor(i / 3);
+    const sector = i * sides / rimSegments;
+    const pIndex = Math.floor(sector);
     const p = ring[pIndex];
     const next = ring[(pIndex + 1) % sides];
-    const fraction = (i % 3) / 3;
+    const fraction = sector - pIndex;
     const x = p.x + (next.x - p.x) * fraction - hub.x;
     const y = p.y + (next.y - p.y) * fraction - hub.y;
     const z = p.z + (next.z - p.z) * fraction - hub.z;
@@ -391,7 +393,6 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
     physicsRef.current = physics;
     if (simulation.current) {
       simulation.current.world.settings = physics;
-      simulation.current.remaining = Math.max(1.5, simulation.current.remaining);
     }
     invalidate();
   }, [invalidate, physics]);
@@ -441,7 +442,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       mixPose(active.previous[index], body, body, 1);
       mixPose(active.rendered[index], body, body, 1);
     });
-    active.remaining = Math.max(1.3, active.remaining);
+
     active.dirty = true;
     invalidate();
   }, [invalidate, reduced, size, stacks]);
@@ -504,7 +505,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       }
     } else {
       const warmup = reduced ? 1290 : 39;
-      for (let i = 0; i < warmup; i++) stepWorld(world);
+      for (let i = 0; i < warmup && worldIsMoving(world); i++) stepWorld(world);
     }
     const debugTools = stacks ? null : makeLatkeDebug(world.bodies, visuals);
     const floorMesh = stacks ? null : makeCyclorama(world.floor, height);
@@ -516,7 +517,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       drops, stackElapsed: 0, stackStarted: false,
       previous: world.bodies.map(newPose),
       rendered: world.bodies.map(newPose),
-      debt: 0, remaining: stacks ? 0 : Math.max(9, 6 + height / 4), dirty: true,
+      debt: 0, dirty: true,
     };
     invalidate();
     return () => {
@@ -569,7 +570,6 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       raycaster.setFromCamera(mouse, camera);
     }
     function kick() {
-      if (simulation.current) simulation.current.remaining = Math.max(1.7, simulation.current.remaining);
       invalidate();
     }
     function grabLatke(event) {
@@ -580,10 +580,18 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       if (!hit) return;
       const bodyIndex = visuals.findIndex((visual) => visual.mesh === hit.object);
       const body = world.bodies[bodyIndex];
-      // Tie the spring to the soft-body core. A rim attachment creates a large
-      // lever arm, so every cursor move spins the whole latke like a handle.
-      const index = -1;
-      const handle = body.hub;
+      // Pick the nearest physical point so a grip near the rim can lift that edge.
+      let index = -1;
+      let handle = body.hub;
+      let distance = hit.point.distanceToSquared(handle);
+      body.ring.forEach((point, sector) => {
+        const candidate = hit.point.distanceToSquared(point);
+        if (candidate < distance) {
+          index = sector;
+          handle = point;
+          distance = candidate;
+        }
+      });
       plane.constant = -hit.point.z;
       press = {
         body, index, id: event.pointerId, planeZ: hit.point.z,
@@ -627,7 +635,6 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       if (simulation.current?.dragMarker) simulation.current.dragMarker.visible = false;
       if (reduced && simulation.current) {
         simulation.current.releasing = true;
-        simulation.current.remaining = 1.7;
       }
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       delete canvas.dataset.dragging;
@@ -702,18 +709,15 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
       active.dragMarker.visible = Boolean(held);
       if (held) active.dragMarker.position.set(held.x, held.y, held.planeZ + 0.26);
     }
-    function needsSimulation() {
-      return active.remaining > 0 || world.bodies.some((body) =>
-        !body.touching && body.hub.y - world.floor > body.thickness * 1.4);
-    }
-    const animate = (!reduced && needsSimulation()) || Boolean(held) || active.releasing;
+    const animate = Boolean(held) || ((!reduced || active.releasing) && worldIsMoving(world));
     if (!active.dirty && !animate) return;
     if (animate) {
       const elapsed = Math.min(0.045, delta);
-      active.remaining -= elapsed;
       active.debt += elapsed;
       while (active.debt >= stepTime) {
-        world.bodies.forEach((body, index) => mixPose(previous[index], body, body, 1));
+        world.bodies.forEach((body, index) => {
+          if (!body.sleeping || body === held?.body) mixPose(previous[index], body, body, 1);
+        });
         stepWorld(world, held);
         active.debt -= stepTime;
       }
@@ -721,14 +725,20 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady }) {
     const alpha = animate ? active.debt / stepTime : 1;
     visuals.forEach((visual, index) => {
       const body = world.bodies[index];
-      showSkin(mixPose(rendered[index], previous[index], body, alpha), visual, index, world.floor, world.stack);
+      if (active.dirty || !visual.sleeping || !body.sleeping) {
+        const pose = mixPose(rendered[index], previous[index], body, body.sleeping ? 1 : alpha);
+        showSkin(pose, visual, index, world.floor, world.stack);
+      }
+      if (body.sleeping && !visual.sleeping) mixPose(previous[index], body, body, 1);
+      visual.sleeping = body.sleeping;
       showCrumbs(group, body, visual);
       if (debug) for (const crumb of visual.crumbs) crumb.visible = false;
     });
     if (debug) debugTools?.update(held, world.floor);
     active.dirty = false;
-    if (active.releasing && active.remaining <= 0) active.releasing = false;
-    if ((!reduced && needsSimulation()) || held || active.releasing) invalidate();
+    const moving = worldIsMoving(world);
+    if (!moving) active.releasing = false;
+    if (held || ((!reduced || active.releasing) && moving)) invalidate();
   });
   return <group ref={mount} />;
 }
@@ -819,17 +829,17 @@ export function LatkeScene({
             onChange={applyPerformance}
             onFallback={() => setDpr(minDpr)}
           />
-          <ambientLight intensity={stacks ? 0.55 : 0.28} />
-          <hemisphereLight color="#fff6df" groundColor="#a56d46" intensity={stacks ? 0.74 : 0.7} />
+          <ambientLight intensity={stacks ? 0.75 : 0.28} />
+          <hemisphereLight color="#fff6df" groundColor="#a56d46" intensity={stacks ? 0.92 : 0.7} />
           {stacks
             ? <directionalLight position={[-4, 7, 8]} color="#fff1dc" intensity={2.65} castShadow
               shadow-mapSize={[2048, 2048]} shadow-camera-left={-14} shadow-camera-right={14}
               shadow-camera-top={14} shadow-camera-bottom={-14} shadow-camera-far={60} shadow-bias={-0.0002} />
             : <HeroKeyLight />}
-          <directionalLight position={[5, -3, 5]} color="#fff8ec" intensity={stacks ? 0.78 : 0.92} />
+          <directionalLight position={[5, -3, 5]} color="#fff8ec" intensity={stacks ? 1.12 : 0.92} />
           <Suspense fallback={null}>
             <World stacks={stacks} reduced={reduced} debug={debug} cameraSettings={cameraSettings} physics={physics} onReady={onReady} />
-            {!stacks && <HeroLens softened={softened} debug={debug} settings={cameraSettings} />}
+            {!stacks && <HeroLens softened={softened} reduced={reduced} debug={debug} settings={cameraSettings} />}
           </Suspense>
         </Canvas>
       </CanvasBoundary>

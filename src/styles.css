@@ -26,7 +26,7 @@ p, h1, h2, h3 { margin: 0; }
   isolation: isolate;
   height: 100dvh;
   overflow: hidden;
-  background: radial-gradient(ellipse at 50% 26%, #f7f6f2 25%, #f7f6f2 76%, #f6eee2 155%);
+  background: radial-gradient(ellipse at 50% 36%, #fff8ed99 0%, transparent 68%), linear-gradient(170deg, #cdbdee 0%, #e8d5ee 45%, #f5c7a1 100%);
 }
 .latke-scene, .hero-scrim { position: absolute; inset: 0; }
 .latke-scene canvas { display: block; }
@@ -72,7 +72,7 @@ p, h1, h2, h3 { margin: 0; }
 @media (max-width: 540px) { .debug-legend { top: 62px; } }
 .hero-scrim {
   pointer-events: none;
-  background: radial-gradient(ellipse 43% 29% at 50% 40%, rgba(255, 255, 255, 0.95) 22%, rgba(255, 255, 255, 0.62) 68%, transparent 100%);
+  background: radial-gradient(ellipse 43% 29% at 50% 40%, rgba(255, 248, 238, 0.78) 22%, rgba(255, 248, 238, 0.44) 68%, transparent 100%);
 }
 .latke-preloader {
   position: absolute;
@@ -99,13 +99,18 @@ p, h1, h2, h3 { margin: 0; }
   bottom: max(17px, env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 7px 11px;
+  gap: 7px;
+}
+.share-button, .creator-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 4px 8px;
   border: 1px solid #d9cdbb;
   border-radius: 10px;
   color: var(--ink);
-  background: #fbf8f1bf;
+  background: #fbf8f18c;
   box-shadow: 0 3px 12px #49321a12;
   font-size: .82rem;
   font-weight: 700;
@@ -113,11 +118,12 @@ p, h1, h2, h3 { margin: 0; }
 }
 .site-share { left: max(17px, env(safe-area-inset-left)); }
 .creator-link { right: max(17px, env(safe-area-inset-right)); }
-.site-share:hover, .creator-link:hover { background: #fffdf8e0; }
-.share-button { display: inline-flex; align-items: center; gap: 7px; padding: 0; border: 0; color: inherit; background: none; font-weight: inherit; }
+.share-button:hover, .creator-link:hover { background: #fffdf8bf; }
 .site-share input { width: min(42vw, 240px); min-width: 0; padding: 4px 6px; border: 1px solid #d9cdbb; border-radius: 5px; color: var(--soft-ink); background: #fffdf8; font-size: .75rem; }
 .site-share [role="status"] { font-size: .74rem; font-weight: 600; }
-.creator-link { text-decoration: none; }
+.site-share [role="status"]:empty { position: absolute; }
+.creator-link { font-weight: 400; text-decoration: none; }
+.creator-link strong { font-weight: 750; }
 .hero-copy > button { pointer-events: auto; }
 .hero-copy {
   position: absolute;
@@ -197,6 +203,11 @@ h1 {
   border: 0;
   text-align: center;
 }
+.poll-dialog:has(.vote-form) {
+  --quiz-lift: min(8dvh, 64px);
+  inset-block: 0 var(--quiz-lift);
+  max-height: calc(100dvh - 24px - var(--quiz-lift));
+}
 .poll-dialog::backdrop {
   background: transparent;
 }
@@ -213,6 +224,14 @@ h1 {
   border-radius: 50%;
   color: var(--ink);
   background: transparent;
+}
+.poll-dialog:has(.result-content) {
+  scrollbar-gutter: stable both-edges;
+}
+.poll-dialog:has(.result-content) .dialog-close {
+  position: static;
+  margin-inline: auto -11px;
+  margin-block-end: 4px;
 }
 .dialog-close:hover, .secondary:hover { background: #f0eefb; }
 .poll-content { margin: 0; }
@@ -235,8 +254,10 @@ h1 {
   letter-spacing: -.058em;
   font-weight: 875;
 }
+.result-content { container-type: inline-size; }
 .result-content .results-title {
-  font-size: clamp(1rem, 7vw, 3.25rem);
+  font-size: min(8.5cqi, 3.25rem);
+  text-align: center;
   white-space: nowrap;
 }
 .poll-title:focus { outline: none; }
@@ -351,7 +372,7 @@ input:checked + .radio-mark { border: 5px solid var(--blue); }
 @media (max-width: 710px) {
   .hero-copy { top: 41%; }
   .desktop-break { display: none; }
-  .hero-scrim { background: radial-gradient(ellipse 76% 30% at 50% 42%, #fff 24%, #ffffffbd 67%, transparent 100%); }
+  .hero-scrim { background: radial-gradient(ellipse 76% 30% at 50% 42%, #fff8edda 24%, #fff8ed88 67%, transparent 100%); }
 }
 @media (max-width: 350px) {
   h1 { font-size: clamp(2.65rem, 15vw, 3.15rem); }
@@ -368,7 +389,7 @@ input:checked + .radio-mark { border: 5px solid var(--blue); }
   .option { min-height: 44px; padding: 7px 11px; }
   .options { margin-top: 10px; }
   .result-content .poll-title { font-size: clamp(1.66rem, 7.8dvh, 2.25rem); }
-  .result-content .results-title { font-size: clamp(1rem, min(7vw, 7.8dvh), 2.25rem); }
+  .result-content .results-title { font-size: min(8.5cqi, 7.8dvh, 2.25rem); }
   .chart { height: clamp(62px, 23dvh, 94px); }
   .result-card { padding: 7px; }
   .chart-labels strong { font-size: 1.66rem; }

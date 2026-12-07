@@ -1,7 +1,7 @@
 import { Quaternion, Vector3 } from 'three';
 
-export const sides = 24;
-export const shoulderSides = 8;
+export const sides = 16;
+export const shoulderSides = 4;
 export const shoulderRadius = 0.69;
 export const shoulderHeight = 0.55;
 export const poleHeight = 0.71;
@@ -10,12 +10,15 @@ export const worldWidth = 12;
 export const heroLatkeCount = 32;
 const tau = Math.PI * 2;
 export const defaultPhysics = {
-  solverPasses: 4, renderScale: 0.85,
-  gravity: 14.5, restitution: 0.22, friction: 0.67, airDrag: 0.99, flexibility: 1.35,
+  solverPasses: 2, renderScale: 0.7,
+  gravity: 14.5, restitution: 0.22, friction: 0.67, airDrag: 0.99, flexibility: 1.77,
   stringStiffness: 290, stringDamping: 34,
   tension: 0.7, spinTransfer: 0, spinDamping: 0.89, crumbliness: 1.68,
 };
 const reboundThreshold = 0.038;
+export const wallOverhang = 1.65;
+const sleepDelay = 45;
+const wakeImpact = 0.12;
 const directions = Array.from({ length: sides }, (_, i) => {
   const angle = i * tau / sides;
   return [Math.cos(angle), Math.sin(angle)];
@@ -88,7 +91,10 @@ function makeBody(x, y, rx, thickness, random, lane) {
   const depth = stack ? 0 : (random() - 0.56) * 2.58;
   const orientation = stack ? new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2 + 0.12 + (random() - 0.5) * 0.035)
     : randomOrientation(random);
-  const angularVelocity = stack ? new Vector3() : new Vector3(random() - 0.5, random() - 0.5, random() - 0.5).multiplyScalar(0.72);
+  const angularVelocity = new Vector3();
+  if (!stack) {
+    angularVelocity.set(random() - 0.5, random() - 0.5, random() - 0.5).multiplyScalar(4.2);
+  }
   const hub = point(x, y, depth);
   const basis = { x: [0, 0, 0], y: [0, 0, 0], normal: [0, 0, 0] };
   readBasis({ orientation, basis });
@@ -111,24 +117,6 @@ function makeBody(x, y, rx, thickness, random, lane) {
   }));
   const poles = [cagePoint(0, 0, poleHeight, -1), cagePoint(0, 0, -poleHeight, -1)];
   const shell = [...ring, ...shoulders[0], ...shoulders[1], ...poles];
-  const gridSize = 6;
-  const grid = Array.from({ length: gridSize * gridSize }, (_, index) => {
-    const column = index % gridSize;
-    const row = Math.floor(index / gridSize);
-    let u = column / (gridSize - 1) * 2 - 1;
-    let v = row / (gridSize - 1) * 2 - 1;
-    const radius = Math.hypot(u, v);
-    if (radius > 0.94) {
-      u *= 0.94 / radius;
-      v *= 0.94 / radius;
-    }
-    return point(
-      x + rx * (u * basis.x[0] + v * basis.y[0]),
-      y + rx * (u * basis.x[1] + v * basis.y[1]),
-      depth + rx * (u * basis.x[2] + v * basis.y[2]),
-    );
-  });
-  const rotatingPoints = [...shell, ...grid];
   const connections = [];
   function connect(a, b, stiffness) {
     connections.push({
@@ -157,43 +145,14 @@ function makeBody(x, y, rx, thickness, random, lane) {
   connect(poles[0], poles[1], 0.27);
   connect(hub, poles[0], 0.18);
   connect(hub, poles[1], 0.18);
-  // A 6 × 6 × 1 soft lattice provides a low-resolution deformer under the detailed shell.
-  for (let row = 0; row < gridSize; row++) {
-    for (let column = 0; column < gridSize; column++) {
-      const index = row * gridSize + column;
-      const node = grid[index];
-      if (column < gridSize - 1) connect(node, grid[index + 1], 0.36);
-      if (row < gridSize - 1) connect(node, grid[index + gridSize], 0.36);
-      if (column < gridSize - 1 && row < gridSize - 1) {
-        connect(node, grid[index + gridSize + 1], 0.14);
-        connect(grid[index + 1], grid[index + gridSize], 0.14);
-      }
-      if (column < gridSize - 2) connect(node, grid[index + 2], 0.10);
-      if (row < gridSize - 2) connect(node, grid[index + 2 * gridSize], 0.10);
-    }
-  }
-  for (const surfacePoint of shell) {
-    let nearest = grid[0];
-    let distance = Infinity;
-    for (const node of grid) {
-      const dx = node.x - surfacePoint.x;
-      const dy = node.y - surfacePoint.y;
-      const dz = node.z - surfacePoint.z;
-      const nextDistance = dx * dx + dy * dy + dz * dz;
-      if (nextDistance < distance) {
-        distance = nextDistance;
-        nearest = node;
-      }
-    }
-    connect(surfacePoint, nearest, 0.12);
-  }
   return {
-    hub, ring, shoulders, poles, shell, grid, rotatingPoints, connections, rx, lane, depth, thickness, active: false, touching: false,
+    hub, ring, shoulders, poles, shell, connections, rx, lane, depth, thickness, active: false, touching: false,
     orientation, angularVelocity, pendingSpin: new Vector3(), basis, flex: new Float32Array(sides),
     contactLoad: 0, volumeGradient: new Float64Array(shell.length * 3), restVolume: cageVolume(shell, hub),
-    points: [hub, ...rotatingPoints], textureAngle: random() * tau, shade: 0.84 + random() * 0.16,
+    points: [hub, ...shell], textureAngle: random() * tau, shade: 0.84 + random() * 0.16,
     burn: 0.16 + random() * 0.72,
-    onFloor: false, hasSupport: false, supportX: 0, supportZ: 0,
+    onFloor: false, hasSupport: false, supportX: 0, supportZ: 0, supportBody: null,
+    sleeping: false, quietSteps: 0,
     restNormal: new Vector3(0, 1, 0),
     edgeUnevenness: [(random() - 0.5) * 0.19, (random() - 0.5) * 0.16],
     crumbs: [], cooldown: 0, inverseMass: 1 / (rx * rx * thickness),
@@ -223,18 +182,30 @@ export function makeWorld(height, stacks, seed = 73, settings = defaultPhysics) 
       }
     });
   } else {
-    const laneCount = clamp(Math.round(worldWidth / (3 * sizeScale)), 2, 6);
-    const maxRadius = 1.5 * sizeScale * 1.17;
-    const laneMargin = Math.max(0, maxRadius + 0.32);
-    const laneSpan = worldWidth - 2 * laneMargin;
-    const laneWidth = laneSpan / laneCount;
+    // Spread the batch across the width, then shuffle where each drop starts.
+    // Each interval contributes once without creating fixed vertical lanes.
+    const spawnPositions = Array.from({ length: heroLatkeCount }, (_, i) =>
+      (i + random()) / heroLatkeCount * 2 - 1);
+    for (let i = spawnPositions.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [spawnPositions[i], spawnPositions[j]] = [spawnPositions[j], spawnPositions[i]];
+    }
+    const spacing = 0.185 + height * 0.032;
     for (let i = 0; i < heroLatkeCount; i++) {
       const rx = 1.5 * sizeScale * (0.78 + random() * 0.39);
-      const order = i % laneCount;
-      const lane = order % 2 === 0 ? order / 2 : laneCount - 1 - (order - 1) / 2;
-      const x = -laneSpan / 2 + (lane + 0.5 + (random() - 0.5) * 0.12) * laneWidth;
-      const y = height / 2 + rx + 0.08 + i * (0.185 + height * 0.032);
-      bodies.push(makeBody(x, y, rx, rx * (0.119 + random() * 0.027), random));
+      const x = spawnPositions[i] * (worldWidth / 2 + wallOverhang - rx);
+      const y = height / 2 + rx + 0.08 + (i + random() * 1.75) * spacing;
+      const body = makeBody(x, y, rx, rx * (0.138 + random() * 0.030), random);
+      const vx = (random() - 0.5) * 5.2;
+      const vy = -(0.45 + random() * 2.8);
+      const vz = (random() - 0.5) * 1.8;
+      // The solver stores velocity as the displacement from the previous step.
+      for (const p of body.points) {
+        p.px -= vx * stepTime;
+        p.py -= vy * stepTime;
+        p.pz -= vz * stepTime;
+      }
+      bodies.push(body);
     }
   }
   return { height, floor, bodies, random, settings, sizeScale, stack: Boolean(stacks) };
@@ -277,7 +248,7 @@ function projectConnections(body, tension) {
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const dz = b.z - a.z;
-    const distance = Math.hypot(dx, dy, dz) || 0.0001;
+    const distance = Math.sqrt(dx * dx + dy * dy + dz * dz) || 0.0001;
     const error = distance - length;
     const stretch = Math.max(0, error / length);
     // Links pull progressively harder as they stretch, while compression stays more compliant.
@@ -410,7 +381,7 @@ function separate(body, { index, point: contact }, dx, dy) {
   }
 }
 
-function collide(a, b, contacts) {
+function collide(a, b, contacts, held) {
   const dx = b.hub.x - a.hub.x;
   const dy = b.hub.y - a.hub.y;
   const stack = a.lane !== undefined;
@@ -442,21 +413,36 @@ function collide(a, b, contacts) {
   const nx = length > 0.00001 ? nx0 / length : 0;
   const ny = length > 0.00001 ? ny0 / length : 1;
   const overlap = length > 0.00001 ? (1 - distance) * distance / length : vertical;
-  const inverseMass = a.inverseMass + b.inverseMass;
-  const impulse = Math.min(0.077, overlap * 0.52) / inverseMass;
+  if (a.sleeping || b.sleeping) {
+    const approach = contactApproach(a, b, nx, ny);
+    const pushed = (a === held || b === held) && overlap > Math.min(a.thickness, b.thickness) * 0.25;
+    if (approach > wakeImpact || pushed) {
+      wakeBody(a);
+      wakeBody(b);
+    }
+  }
+  const massA = a.sleeping ? 0 : a.inverseMass;
+  const massB = b.sleeping ? 0 : b.inverseMass;
+  const impulse = Math.min(0.077, overlap * 0.58) / (massA + massB);
 
   a.touching = b.touching = true;
-  if (Math.abs(ny) > 0.35) {
+  if (Math.abs(ny) > 0.02) {
     const upper = ny >= 0 ? b : a;
-    const direction = Math.sign(ny);
-    upper.hasSupport = true;
-    upper.supportX = dx * direction;
-    upper.supportZ = dz * direction;
+    const lower = ny >= 0 ? a : b;
+    if (!upper.sleeping) {
+      if (!upper.supportBody?.sleeping) upper.supportBody = lower;
+      if (Math.abs(ny) > 0.35) {
+        const direction = Math.sign(ny);
+        upper.hasSupport = true;
+        upper.supportX = dx * direction;
+        upper.supportZ = dz * direction;
+      }
+    }
   }
   const left = contactEdge(a, nx, ny);
   const right = contactEdge(b, -nx, -ny);
-  separate(a, left, -nx * impulse * a.inverseMass, -ny * impulse * a.inverseMass);
-  separate(b, right, nx * impulse * b.inverseMass, ny * impulse * b.inverseMass);
+  if (massA) separate(a, left, -nx * impulse * massA, -ny * impulse * massA);
+  if (massB) separate(b, right, nx * impulse * massB, ny * impulse * massB);
   if (contacts) contacts.push({ a, b, nx, ny, left, right });
 }
 
@@ -502,12 +488,61 @@ function dentShell(body, contact, directionX, directionY, speed, flexibility) {
   for (const p of shoulder) compress(p);
 }
 
+function contactApproach(a, b, nx, ny) {
+  const vx = b.hub.x - b.hub.px - a.hub.x + a.hub.px;
+  const vy = b.hub.y - b.hub.py - a.hub.y + a.hub.py;
+  return -(vx * nx + vy * ny);
+}
+
+function wakeBody(body) {
+  if (!body.sleeping) return;
+  body.sleeping = false;
+  body.quietSteps = 0;
+}
+
+function settleBody(body, held) {
+  if (body.sleeping) return;
+  const supported = body.onFloor || body.supportBody?.sleeping;
+  const { x, y, z, px, py, pz } = body.hub;
+  const speedSq = (x - px) ** 2 + (y - py) ** 2 + (z - pz) ** 2;
+  const spinSq = body.angularVelocity.lengthSq();
+  if (held || speedSq > 0.038 ** 2 || spinSq > 0.55 ** 2) {
+    body.quietSteps = 0;
+    return;
+  }
+  if (body.touching && speedSq < 0.035 ** 2 && spinSq < 0.45 ** 2) {
+    // Reduce contact chatter before the body sleeps, so the last frame does not
+    // remove visible motion all at once.
+    body.angularVelocity.multiplyScalar(0.82);
+    for (const p of body.points) {
+      p.px += (p.x - p.px) * 0.28;
+      p.py += (p.y - p.py) * 0.28;
+      p.pz += (p.z - p.pz) * 0.28;
+    }
+  }
+  const quiet = supported && speedSq < 0.030 ** 2 && spinSq < 0.34 ** 2;
+  body.quietSteps = quiet ? body.quietSteps + 1 : Math.max(0, body.quietSteps - 2);
+  if (body.quietSteps < sleepDelay) return;
+  body.sleeping = true;
+  body.angularVelocity.set(0, 0, 0);
+  body.pendingSpin.set(0, 0, 0);
+  body.flex.fill(0);
+  for (const p of body.points) {
+    p.px = p.x;
+    p.py = p.y;
+    p.pz = p.z;
+    p.dent = 0;
+  }
+}
+
 function resolveImpact({ a, b, nx, ny, left, right }, world) {
   const vx = b.hub.x - b.hub.px - a.hub.x + a.hub.px;
   const vy = b.hub.y - b.hub.py - a.hub.y + a.hub.py;
   const approach = -(vx * nx + vy * ny);
   if (approach <= 0) return;
-  const inverseMass = a.inverseMass + b.inverseMass;
+  const massA = a.sleeping ? 0 : a.inverseMass;
+  const massB = b.sleeping ? 0 : b.inverseMass;
+  const inverseMass = massA + massB;
   const elasticity = approach > reboundThreshold ? world.settings.restitution : 0;
   const normalImpulse = approach * (1 + elasticity) * 0.84 / inverseMass;
   const slip = vx * -ny + vy * nx;
@@ -515,23 +550,31 @@ function resolveImpact({ a, b, nx, ny, left, right }, world) {
   const frictionImpulse = clamp(-slip / inverseMass, -frictionLimit, frictionLimit);
   const impulseX = nx * normalImpulse - ny * frictionImpulse;
   const impulseY = ny * normalImpulse + nx * frictionImpulse;
-  changeVelocity(a, -impulseX * a.inverseMass, -impulseY * a.inverseMass);
-  changeVelocity(b, impulseX * b.inverseMass, impulseY * b.inverseMass);
-  if (approach > 0.022) {
-    const transfer = world.settings.spinTransfer * (world.stack ? 0.31 : 1);
-    applyAngularImpulse(a, left.point, -impulseX, -impulseY, transfer);
-    applyAngularImpulse(b, right.point, impulseX, impulseY, transfer);
-    dentShell(a, left.point, -nx, -ny, approach, world.settings.flexibility);
-    dentShell(b, right.point, nx, ny, approach, world.settings.flexibility);
+  const transfer = world.settings.spinTransfer * (world.stack ? 0.31 : 1);
+  if (massA) {
+    changeVelocity(a, -impulseX * massA, -impulseY * massA);
+    if (approach > 0.022) {
+      applyAngularImpulse(a, left.point, -impulseX, -impulseY, transfer);
+      dentShell(a, left.point, -nx, -ny, approach, world.settings.flexibility);
+      if (!world.stack && left.index >= 0) {
+        const turn = a.basis.normal[1] >= 0 ? 1 : -1;
+        flexEdge(a, left.index, -turn * approach * 0.9, world.settings.flexibility);
+      }
+    }
   }
-  if (!world.stack && approach > 0.022) {
-    const turnA = a.basis.normal[1] >= 0 ? 1 : -1;
-    const turnB = b.basis.normal[1] >= 0 ? 1 : -1;
-    if (left.index >= 0) flexEdge(a, left.index, -turnA * approach * 0.9, world.settings.flexibility);
-    if (right.index >= 0) flexEdge(b, right.index, turnB * approach * 1.9, world.settings.flexibility);
-  }
-  if (!world.stack && right.index >= 0 && approach > 0.067 / world.settings.crumbliness && world.random() < 0.49) {
-    crack(b, right.index, -nx * 0.54, 0.19, world);
+  if (massB) {
+    changeVelocity(b, impulseX * massB, impulseY * massB);
+    if (approach > 0.022) {
+      applyAngularImpulse(b, right.point, impulseX, impulseY, transfer);
+      dentShell(b, right.point, nx, ny, approach, world.settings.flexibility);
+      if (!world.stack && right.index >= 0) {
+        const turn = b.basis.normal[1] >= 0 ? 1 : -1;
+        flexEdge(b, right.index, turn * approach * 1.9, world.settings.flexibility);
+        if (approach > 0.067 / world.settings.crumbliness && world.random() < 0.49) {
+          crack(b, right.index, -nx * 0.54, 0.19, world);
+        }
+      }
+    }
   }
 }
 
@@ -564,8 +607,9 @@ function settleBounds(body, world, impactAllowed = false) {
       crack(body, bottom.index, vx * 12, 0.16, world);
     }
   }
-  const left = contactEdge(body, -1, 0).support - body.hub.x - worldWidth / 2;
-  const right = body.hub.x + contactEdge(body, 1, 0).support - worldWidth / 2;
+  const wall = worldWidth / 2 + (world.stack ? 0 : wallOverhang);
+  const left = contactEdge(body, -1, 0).support - body.hub.x - wall;
+  const right = body.hub.x + contactEdge(body, 1, 0).support - wall;
   const wallShift = Math.max(0, left) - Math.max(0, right);
   if (wallShift !== 0) {
     for (const p of body.points) shiftContact(p, wallShift, 0);
@@ -574,11 +618,11 @@ function settleBounds(body, world, impactAllowed = false) {
   }
 }
 
-function rotateBody(body, spinDamping) {
-  const { angularVelocity, pendingSpin, orientation, hub, rotatingPoints } = body;
+function rotateBody(body, spinDamping, held) {
+  const { angularVelocity, pendingSpin, orientation, hub, shell } = body;
   angularVelocity.addScaledVector(pendingSpin, 0.24);
   pendingSpin.multiplyScalar(0.76);
-  if (body.contactLoad > 0.002) {
+  if (!held && body.contactLoad > 0.002) {
     face.copy(localZ).applyQuaternion(orientation);
     // The ground is level. Offset contacts between craggy edges can hold a slight tilt.
     if (!body.onFloor && body.hasSupport) {
@@ -603,7 +647,7 @@ function rotateBody(body, spinDamping) {
   spinStep.setFromAxisAngle(angularAxis, speed * stepTime);
   orientation.premultiply(spinStep).normalize();
   readBasis(body);
-  for (const p of rotatingPoints) {
+  for (const p of shell) {
     offset.set(p.x - hub.x, p.y - hub.y, p.z - hub.z).applyQuaternion(spinStep);
     p.x = hub.x + offset.x;
     p.y = hub.y + offset.y;
@@ -683,10 +727,11 @@ function limitShell(body, flexibility) {
   }
 }
 
-function pullGrab(body, grab, { stringStiffness, stringDamping }) {
+function pullGrab(body, grab, { gravity, stringStiffness, stringDamping }) {
   const handle = grab.index < 0 ? body.hub : body.ring[grab.index];
   grab.followX ??= handle.x + grab.offsetX;
-  grab.followY ??= handle.y + grab.offsetY;
+  grab.startGrabY ??= handle.y + grab.offsetY;
+  grab.followY ??= grab.startGrabY;
   grab.followX += (grab.x - grab.followX) * 0.58;
   grab.followY += (grab.y - grab.followY) * 0.58;
   const dx = grab.followX - grab.offsetX - handle.x;
@@ -703,8 +748,8 @@ function pullGrab(body, grab, { stringStiffness, stringDamping }) {
     pullX *= 360 / force;
     pullY *= 360 / force;
   }
-  // Spread the center-tether force across the body so the lattice moves with it,
-  // rather than stretching away from a single pinned core point.
+  // Most of the pull translates the cage. The attachment gets an extra local
+  // pull, and the offset from the center gives the same force a lever arm.
   const stepForce = stepTime ** 2;
   for (const point of body.points) {
     point.px -= pullX * stepForce * 0.9;
@@ -712,15 +757,27 @@ function pullGrab(body, grab, { stringStiffness, stringDamping }) {
   }
   handle.px -= pullX * stepForce * 0.1;
   handle.py -= pullY * stepForce * 0.1;
+
+  const x = handle.x - body.hub.x;
+  const y = handle.y - body.hub.y;
+  const z = handle.z - body.hub.z;
+  const torqueScale = 0.7 * stepTime / body.rx ** 2;
+  // Once lifted, gravity still pulls the body down around the held point,
+  // even when the translation spring is braking an upward overshoot.
+  const lift = clamp((grab.followY - grab.startGrabY) / body.rx, 0, 1);
+  const torquePullY = lift > 0 ? Math.max(pullY, gravity * lift) : pullY;
+  offset.set(-z * torquePullY, z * pullX, x * torquePullY - y * pullX);
+  offset.multiplyScalar(torqueScale).clampLength(0, 0.28);
+  body.angularVelocity.add(offset);
 }
 
 function integrate(body, world, grab) {
-  const { floor, height, settings } = world;
+  const { height, settings } = world;
   body.cooldown -= stepTime;
   const held = grab?.body === body;
   if (held) {
     pullGrab(body, grab, settings);
-    body.angularVelocity.multiplyScalar(0.98);
+    body.angularVelocity.multiplyScalar(0.94);
     body.pendingSpin.multiplyScalar(0.3);
   }
   if (body.lane !== undefined) {
@@ -728,7 +785,7 @@ function integrate(body, world, grab) {
     for (const p of body.points) p.px -= force;
   }
   body.contactLoad += ((body.touching ? 1 : 0) - body.contactLoad) * 0.23;
-  rotateBody(body, settings.spinDamping);
+  rotateBody(body, settings.spinDamping, held);
   const { normal: [normalX, normalY, normalZ] } = body.basis;
   const { hub } = body;
   hub.pz -= (body.depth - hub.z) * 0.022;
@@ -749,6 +806,7 @@ function integrate(body, world, grab) {
   const floorContact = body.onFloor ? body.contactLoad : 0;
   const dragY = held ? 0.994 : settings.airDrag + (0.83 - settings.airDrag) * floorContact;
   body.touching = body.onFloor = body.hasSupport = false;
+  body.supportBody = null;
   for (const p of body.points) {
     if (Math.abs(p.dent) > 0.00003) {
       const force = p.dent * 0.14;
@@ -769,7 +827,13 @@ function integrate(body, world, grab) {
     p.y += vy - settings.gravity * stepTime ** 2;
   }
   if (body.hub.y < height / 2 + body.rx) body.active = true;
+}
+
+function stepCrumbs(body, world) {
+  const { floor, settings } = world;
+  const wall = worldWidth / 2 + wallOverhang - 0.05;
   for (const crumb of body.crumbs) {
+    if (crumb.sleeping) continue;
     crumb.vy -= settings.gravity * 1.41 * stepTime;
     crumb.x += crumb.vx * stepTime;
     crumb.y += crumb.vy * stepTime;
@@ -781,9 +845,12 @@ function integrate(body, world, grab) {
       crumb.vy = Math.abs(crumb.vy) * 0.12;
       crumb.vx *= 0.73;
       crumb.spin *= 0.55;
+      if (Math.abs(crumb.vx) < 0.035 && Math.abs(crumb.vy) < 0.035 && Math.abs(crumb.vz) < 0.035) {
+        crumb.sleeping = true;
+      }
     }
-    if (Math.abs(crumb.x) > 5.95) {
-      crumb.x = Math.sign(crumb.x) * 5.95;
+    if (Math.abs(crumb.x) > wall) {
+      crumb.x = Math.sign(crumb.x) * wall;
       crumb.vx *= -0.38;
     }
   }
@@ -795,7 +862,7 @@ function scaleCage(body, ratio) {
   body.thickness *= ratio;
   body.restVolume *= ratio ** 3;
   body.inverseMass /= ratio ** 3;
-  for (const p of body.rotatingPoints) {
+  for (const p of body.shell) {
     p.x = hub.x + (p.x - hub.x) * ratio;
     p.y = hub.y + (p.y - hub.y) * ratio;
     p.z = hub.z + (p.z - hub.z) * ratio;
@@ -817,6 +884,8 @@ export function resizeWorld(world, height, widthRatio, grab) {
   world.floor = newFloor;
   world.sizeScale = size;
   for (const body of world.bodies) {
+    wakeBody(body);
+    body.quietSteps = 0;
     const oldX = body.hub.x;
     const oldY = body.hub.y;
     // Resize the cages in place. Supported bodies expand with the pile below them.
@@ -827,7 +896,7 @@ export function resizeWorld(world, height, widthRatio, grab) {
     settleBounds(body, world);
     const dx = body.hub.x - oldX;
     for (const crumb of body.crumbs) {
-      crumb.x = clamp(crumb.x + dx, -5.95, 5.95);
+      crumb.x = clamp(crumb.x + dx, -worldWidth / 2 - wallOverhang, worldWidth / 2 + wallOverhang);
       crumb.y += newFloor - oldFloor;
       crumb.size *= ratio;
     }
@@ -841,6 +910,7 @@ export function resizeWorld(world, height, widthRatio, grab) {
       if (grab.followX !== undefined) {
         grab.followX += shiftX;
         grab.followY += shiftY;
+        grab.startGrabY += shiftY;
       }
     }
     const wallPush = dx - laneShift;
@@ -852,7 +922,11 @@ export function stepWorld(world, grab) {
   const { bodies } = world;
   const contacts = world.contactBuffer ??= [];
   contacts.length = 0;
+  if (grab) wakeBody(grab.body);
   for (const body of bodies) {
+    if (!body.onFloor && body.supportBody && !body.supportBody.sleeping) wakeBody(body);
+    stepCrumbs(body, world);
+    if (body.sleeping) continue;
     for (const link of body.connections) link.impulse = 0;
     integrate(body, world, grab);
     settleBounds(body, world, true);
@@ -863,6 +937,7 @@ export function stepWorld(world, grab) {
     const a = bodies[i];
     for (let j = i + 1; j < bodies.length; j++) {
       const b = bodies[j];
+      if (a.sleeping && b.sleeping) continue;
       const margin = a.rx + b.rx + 0.55;
       if (Math.abs(a.hub.x - b.hub.x) < margin && Math.abs(a.hub.y - b.hub.y) < margin) candidates.push(a, b);
     }
@@ -870,6 +945,7 @@ export function stepWorld(world, grab) {
   const passes = world.settings.solverPasses;
   for (let pass = 0; pass < passes; pass++) {
     for (const body of bodies) {
+      if (body.sleeping) continue;
       projectConnections(body, world.settings.tension);
       if (pass === Math.min(2, passes - 1)) restoreVolume(body, world.settings.tension);
       limitBending(body, world.settings.flexibility);
@@ -877,13 +953,19 @@ export function stepWorld(world, grab) {
       settleBounds(body, world);
     }
     for (let pair = 0; pair < candidates.length; pair += 2) {
-      collide(candidates[pair], candidates[pair + 1], pass === 0 ? contacts : null);
+      collide(candidates[pair], candidates[pair + 1], pass === 0 ? contacts : null, grab?.body);
     }
   }
   for (const body of bodies) {
+    if (body.sleeping) continue;
     limitBending(body, world.settings.flexibility);
     limitShell(body, world.settings.flexibility);
     settleBounds(body, world);
   }
   for (const contact of contacts) resolveImpact(contact, world);
+  for (const body of bodies) settleBody(body, grab?.body === body);
+}
+
+export function worldIsMoving(world) {
+  return world.bodies.some((body) => !body.sleeping || body.crumbs.some((crumb) => !crumb.sleeping));
 }
