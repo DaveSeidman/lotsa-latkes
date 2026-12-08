@@ -12,6 +12,7 @@ const assetPath = import.meta.env.BASE_URL + 'latke.webp';
 
 function Icon({ type, size = 18 }) {
   const paths = {
+    cursor: <path fill="white" d="m4 3 3.4 17 3.9-5 6.1-.7L4 3Z" />,
     external: <path d="M6 18 18 6M8 6h10v10" />,
     close: <path d="m6 6 12 12M18 6 6 18" />,
     next: <path d="M4 12h15m-6-6 6 6-6 6" />,
@@ -87,7 +88,7 @@ function useReducedMotion() {
 }
 
 function ballotId() {
-  const key = 'lotsa-latkes-ballot-v2';
+  const key = 'lotsa-latkes-ballot-v5';
   const id = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (symbol) => {
     const digit = crypto.getRandomValues(new Uint8Array(1))[0] & 15;
     return (symbol === 'x' ? digit : (digit & 3) | 8).toString(16);
@@ -106,6 +107,43 @@ function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch 
   const [ready, setReady] = useState(false);
   const [showPreloader, setShowPreloader] = useState(true);
   const markReady = useCallback(() => setReady(true), []);
+  const playHint = useRef(null);
+  const hint = useRef(null);
+  const hintDismissed = useRef(false);
+  const hintTimeout = useRef(null);
+  const cancelHint = useRef(null);
+
+  const dismissHint = useCallback(() => {
+    hintDismissed.current = true;
+    window.clearTimeout(hintTimeout.current);
+    cancelHint.current?.();
+    cancelHint.current = null;
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('pointerdown', dismissHint, true);
+    window.addEventListener('keydown', dismissHint, true);
+    return () => {
+      window.removeEventListener('pointerdown', dismissHint, true);
+      window.removeEventListener('keydown', dismissHint, true);
+      window.clearTimeout(hintTimeout.current);
+      cancelHint.current?.();
+    };
+  }, [dismissHint]);
+
+  useEffect(() => {
+    if (showPreloader || pollOpen || reduced || hintDismissed.current) return;
+    hintTimeout.current = window.setTimeout(() => {
+      hintDismissed.current = true;
+      cancelHint.current = playHint.current?.(hint.current);
+    }, 5000);
+    return () => window.clearTimeout(hintTimeout.current);
+  }, [pollOpen, reduced, showPreloader]);
+
+  useEffect(() => {
+    if (pollOpen || reduced) dismissHint();
+  }, [dismissHint, pollOpen, reduced]);
+
   useEffect(() => {
     const timeout = window.setTimeout(() => {
       if (!ready) setReady(true);
@@ -116,22 +154,29 @@ function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch 
   return (
     <main className="hero" data-poll-open={pollOpen}>
       <LatkeScene key={batch} reduced={reduced} softened={pollOpen} debug={debug}
-        cameraSettings={camera} physics={physics} onReady={markReady} />
+        cameraSettings={camera} physics={physics} onReady={markReady} playHint={playHint} />
       {showPreloader && <LatkePreloader ready={ready} />}
       {debug && <>
         <div className="debug-legend" role="status"><span>Render mesh</span> · <span className="physics-key">Physics cage</span> · <span className="velocity-key">Velocity</span> · <kbd>D</kbd></div>
         <div className="title-safe-guide" aria-hidden="true"><span>Title-safe boundary · bottom third</span></div>
       </>}
       <div className="hero-scrim" />
+      <div className="food-hint" ref={hint} aria-hidden="true" hidden>
+        <span>Play with your food!</span>
+        <Icon type="cursor" size={29} />
+      </div>
       <ShareLink />
       <a className="creator-link" href="https://daveseidman.com" target="_blank" rel="noreferrer">
         <span><strong>made</strong>by<strong>dave</strong></span>
         <Icon type="external" size={14} />
       </a>
-      <div className="hero-copy">
+      <div className="hero-copy" data-visible={ready && !pollOpen}>
         <h1>Lotsa Latkes!</h1>
         <p className="lede">Everybody likes their latkes a little differently.<br className="desktop-break" /> How do you like yours?</p>
-        <button className="button primary" type="button" aria-haspopup="dialog" onClick={onOpen}>
+        <button className="button primary" type="button" aria-haspopup="dialog" onClick={() => {
+          dismissHint();
+          onOpen();
+        }}>
           {voted ? (deviceOnly ? 'See my ballot' : 'See the stacks') : 'Cast my vote'} <Icon type="next" size={17} />
         </button>
       </div>
@@ -139,7 +184,7 @@ function Hero({ reduced, voted, onOpen, pollOpen, debug, camera, physics, batch 
   );
 }
 
-function VoteForm({ id, onSubmit, onCancel, open, initialAnswers }) {
+function VoteForm({ id, onSubmit, onCancel, open, reduced, initialAnswers }) {
   const [answers, setAnswers] = useState(initialAnswers ?? {});
   const editing = Boolean(initialAnswers);
   const [step, setStep] = useState(0);
@@ -160,17 +205,21 @@ function VoteForm({ id, onSubmit, onCancel, open, initialAnswers }) {
   function moveTo(nextStep) {
     if (wipe) return;
     setError('');
+    if (reduced) {
+      setStep(nextStep);
+      return;
+    }
     setWipe('is-out');
     transitionTimer.current = window.setTimeout(() => {
       setStep(nextStep);
       setWipe('is-in');
-      transitionTimer.current = window.setTimeout(() => setWipe(''), 360);
-    }, 180);
+      transitionTimer.current = window.setTimeout(() => setWipe(''), 350);
+    }, 200);
   }
 
   async function advance(event) {
     event.preventDefault();
-    if (busy || wipe || answers[question.id] === undefined) return;
+    if (busy || wipe || answers[question.id] == null) return;
     if (!finished) {
       moveTo(step + 1);
       return;
@@ -198,14 +247,18 @@ function VoteForm({ id, onSubmit, onCancel, open, initialAnswers }) {
       <h2 id="poll-title" className="poll-title" ref={heading} tabIndex={-1}>{question.title}</h2>
       {deviceOnly && step === 0 && <p className="result-tally">This preview saves your ballot in this browser.</p>}
       <fieldset className="options" key={question.id} aria-labelledby="poll-title">
-        {question.options.map(({ label, artwork }, index) => (
+        {question.options.map(({ label, artwork, value }) => (
           <label className="option" key={label}>
-            <input type="radio" name={question.id} value={index} required checked={answers[question.id] === index}
-              onChange={() => setAnswers((current) => ({ ...current, [question.id]: index }))} />
+            <input type="radio" name={question.id} value={value} required checked={answers[question.id] === value}
+              onChange={() => setAnswers((current) => ({ ...current, [question.id]: value }))} />
             <span className="radio-mark" aria-hidden="true" />
-            <span className="option-art" aria-hidden="true" style={{
+            <span className="option-art" aria-hidden="true" style={typeof artwork === 'number' ? {
               backgroundPosition: `${(artwork % 3) * 50}% ${Math.floor(artwork / 3) * 100}%`,
               backgroundImage: `url(${import.meta.env.BASE_URL}poll-choices.webp)`,
+            } : {
+              backgroundPosition: artwork === 'greasy' ? 'left center' : 'right center',
+              backgroundSize: '200% 100%',
+              backgroundImage: `url(${import.meta.env.BASE_URL}poll-oiliness.webp)`,
             }} />
             <strong>{label}</strong>
           </label>
@@ -215,7 +268,7 @@ function VoteForm({ id, onSubmit, onCancel, open, initialAnswers }) {
         {editing && step === 0 && <button className="button secondary" type="button" onClick={onCancel}>Cancel</button>}
         {step > 0 && <button type="button" className="button secondary" disabled={busy}
           onClick={() => moveTo(step - 1)}>Back</button>}
-        <button className="button primary" type="submit" disabled={busy || answers[question.id] === undefined}>
+        <button className="button primary" type="submit" disabled={busy || answers[question.id] == null}>
           {busy ? 'Counting your ballot…' : finished ? (editing ? 'Save changes' : 'Submit my ballot') : 'Continue'}
           <Icon type={finished ? 'check' : 'next'} size={17} />
         </button>
@@ -225,7 +278,9 @@ function VoteForm({ id, onSubmit, onCancel, open, initialAnswers }) {
   );
 }
 
-function ResultCard({ question, counts, total, reduced }) {
+function ResultCard({ question, tally, reduced }) {
+  const counts = question.options.map(({ value }) => tally[value]);
+  const total = counts.reduce((sum, count) => sum + count, 0);
   const stacks = useMemo(() => getStackSizes(counts, total), [counts[0], counts[1], total]);
   const percentages = counts.map((count) => total ? count / total * 100 : 0);
   const label = (value) => new Intl.NumberFormat('en', { maximumFractionDigits: 0 }).format(value) + '%';
@@ -271,8 +326,7 @@ function Results({ tally, reduced, onEdit }) {
             onClick={() => setSelected(index)}>{item.topic}</button>
         ))}
       </div>
-      <ResultCard key={question.id} question={question} counts={tally.counts[question.id]}
-        total={tally.total} reduced={reduced} />
+      <ResultCard key={question.id} question={question} tally={tally.counts[question.id] ?? [0, 0]} reduced={reduced} />
       {tally.answers && <button className="button secondary change-votes" type="button" onClick={onEdit}>Change my votes</button>}
     </section>
   );
@@ -289,7 +343,7 @@ function DeviceBallot({ tally, onEdit }) {
         {questions.map((question) => (
           <div key={question.id}>
             <dt>{question.topic}</dt>
-            <dd>{question.options[tally.counts[question.id][1]].label}</dd>
+            <dd>{question.options.find(({ value }) => value === tally.answers?.[question.id])?.label ?? '—'}</dd>
           </div>
         ))}
       </dl>
@@ -302,6 +356,7 @@ function App() {
   const [id] = useState(ballotId);
   const [tally, setTally] = useState(null);
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [debug, setDebug] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(() => new URLSearchParams(window.location.search).get('controls') === '1');
@@ -359,7 +414,21 @@ function App() {
   function closePoll() {
     if (dialog.current.open) return;
     setOpen(false);
+    setClosing(false);
     setEditing(false);
+  }
+
+  function dismissPoll(event) {
+    event.preventDefault();
+    if (closing) return;
+    if (reduced) dialog.current.close();
+    else setClosing(true);
+  }
+
+  function finishDismissal(event) {
+    if (event.target === dialog.current && event.animationName === 'quiz-dialog-out') {
+      dialog.current.close();
+    }
   }
 
   function showPoll() {
@@ -369,17 +438,18 @@ function App() {
 
   return (
     <>
-      <Hero reduced={reduced} voted={voted} onOpen={showPoll} pollOpen={open}
+      <Hero reduced={reduced} voted={voted} onOpen={showPoll} pollOpen={open && !closing}
         debug={debug} camera={camera} physics={physics} batch={batch} />
       {!open && <LatkeControls store={store} visible={controlsVisible} />}
-      <dialog ref={dialog} className="poll-dialog" aria-labelledby="poll-title" onClose={closePoll}>
-        <button className="dialog-close" type="button" aria-label="Close poll" onClick={() => dialog.current.close()}>
+      <dialog ref={dialog} className="poll-dialog" data-closing={closing} aria-labelledby="poll-title"
+        onCancel={dismissPoll} onClose={closePoll} onAnimationEnd={finishDismissal}>
+        <button className="dialog-close" type="button" aria-label="Close poll" onClick={dismissPoll}>
           <Icon type="close" size={20} />
         </button>
         {voted && !editing ? open && (deviceOnly
           ? <DeviceBallot tally={tally} onEdit={() => setEditing(true)} />
           : <Results tally={tally} reduced={reduced} onEdit={() => setEditing(true)} />)
-          : <VoteForm id={id} open={open} initialAnswers={editing ? tally.answers : null}
+          : <VoteForm id={id} open={open} reduced={reduced} initialAnswers={editing ? tally.answers : null}
               onCancel={() => setEditing(false)} onSubmit={(result) => {
                 setTally(result);
                 setEditing(false);
@@ -390,15 +460,4 @@ function App() {
   );
 }
 
-function Promo() {
-  return (
-    <main className="hero promo">
-      <LatkeScene promo />
-      <div className="hero-scrim" />
-      <div className="hero-copy"><h1>Lotsa Latkes</h1></div>
-    </main>
-  );
-}
-
-const promo = new URLSearchParams(window.location.search).get('promo') === '1';
-createRoot(document.getElementById('root')).render(promo ? <Promo /> : <App />);
+createRoot(document.getElementById('root')).render(<App />);

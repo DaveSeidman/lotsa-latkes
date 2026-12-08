@@ -22,7 +22,6 @@ const fragmentShader = `
   uniform float focusFalloff;
   uniform float grainStrength;
   uniform float grainTime;
-  uniform bool renderBackdrop;
   varying vec2 vUv;
 
   float grainNoise(vec2 p) {
@@ -76,7 +75,7 @@ const fragmentShader = `
       }
       center = sum / weights;
     }
-    if (background && !renderBackdrop) {
+    if (background) {
       float height = smoothstep(0.0, 1.0, vUv.y);
       vec3 floorTone = vec3(0.90, 0.65, 0.44);
       vec3 topTone = vec3(0.70, 0.62, 0.89);
@@ -107,7 +106,7 @@ const fragmentShader = `
 
 const quizBlurDuration = 320;
 
-export function HeroLens({ softened, reduced, debug, promo, settings }) {
+export function HeroLens({ softened, reduced, debug, settings }) {
   const { gl, size, camera, scene, invalidate } = useThree();
   const pipeline = useRef(null);
   const targetBlur = softened ? settings.quizBlur : 0;
@@ -148,7 +147,6 @@ export function HeroLens({ softened, reduced, debug, promo, settings }) {
         focusFalloff: { value: 1 },
         grainStrength: { value: 0.025 },
         grainTime: { value: 0 },
-        renderBackdrop: { value: promo },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -177,7 +175,7 @@ export function HeroLens({ softened, reduced, debug, promo, settings }) {
       geometry.dispose();
       material.dispose();
     };
-  }, [gl, camera, scene, invalidate, promo, size.height, size.width]);
+  }, [gl, camera, scene, invalidate, size.height, size.width]);
 
   useLayoutEffect(() => {
     invalidate();

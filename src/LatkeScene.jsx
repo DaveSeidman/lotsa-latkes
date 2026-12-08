@@ -21,9 +21,6 @@ const environmentPath = import.meta.env.BASE_URL + 'kiara-interior.hdr';
 // Keep the rendered edge smooth independently of the number of physics points.
 const rimSegments = 72;
 const stackScale = 10;
-const promoBatchSize = 20;
-const promoPeriod = 5;
-const promoExitDuration = 1.2;
 const stackDropDuration = 0.95;
 const stackDropStagger = 0.24;
 const profile = [
@@ -33,10 +30,10 @@ const profile = [
 ];
 const last = 1 + profile.length * rimSegments;
 
-function makeCyclorama(floor, height, promo = false) {
+function makeCyclorama(floor, height) {
   const width = 36;
   const radius = 3;
-  const frontZ = promo ? 48 : 14;
+  const frontZ = 14;
   const curveStart = -10.5;
   const path = [{ y: floor, z: frontZ }, { y: floor, z: curveStart }];
   for (let i = 1; i <= 24; i++) {
@@ -68,8 +65,7 @@ function makeCyclorama(floor, height, promo = false) {
   geometry.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  const backdrop = new Mesh(geometry, new MeshBasicMaterial({ vertexColors: true, depthWrite: !promo }));
-  if (promo) backdrop.renderOrder = -1;
+  const backdrop = new Mesh(geometry, new MeshBasicMaterial({ vertexColors: true }));
   const shadowCatcher = new Mesh(new PlaneGeometry(width, frontZ - curveStart), new ShadowMaterial({
     color: '#443a30', opacity: 0.52, depthWrite: false,
   }));
@@ -370,13 +366,13 @@ function mixPose(target, previous, current, alpha) {
   return target;
 }
 
-function World({ stacks, reduced, debug, cameraSettings, physics, onReady, promoClock, promoBatch = 0 }) {
+function World({ stacks, reduced, debug, cameraSettings, physics, onReady, playHint }) {
   const { camera, size, gl, scene, invalidate } = useThree();
   const grab = useRef(null);
   const physicsRef = useRef(physics);
   const dimensions = useRef(size);
   const simulation = useRef(null);
-  const seed = useRef(promoClock ? 2119 + promoBatch * 763 : Math.floor(Math.random() * 0x100000000));
+  const seed = useRef(Math.floor(Math.random() * 0x100000000));
   const map = useLoader(TextureLoader, texturePath);
   const environment = useLoader(HDRLoader, environmentPath);
   const { fieldOfView, cameraHeight, downwardAngle } = cameraSettings;
@@ -457,7 +453,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady, promo
     const { width, height: pixelHeight } = dimensions.current;
     if (!width || !pixelHeight) return;
     const height = stackHeight ?? pixelHeight * worldWidth / width;
-    const world = makeWorld(height, stacks, seed.current, physicsRef.current, promoClock ? promoBatchSize : undefined);
+    const world = makeWorld(height, stacks, seed.current, physicsRef.current);
     const shadowTexture = makeShadowTexture();
     const shadowGeometry = new PlaneGeometry(1, 1);
     const bubbleGeometry = new SphereGeometry(1, 8, 5);
@@ -509,19 +505,18 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady, promo
         if (level < left) drops[level].delay = order++ * stackDropStagger;
         if (level < right) drops[left + level].delay = order++ * stackDropStagger;
       }
-    } else if (!promoClock) {
+    } else {
       const warmup = reduced ? 1290 : 39;
       for (let i = 0; i < warmup && worldIsMoving(world); i++) stepWorld(world);
     }
-    const debugTools = stacks || promoClock ? null : makeLatkeDebug(world.bodies, visuals);
-    const floorMesh = stacks || (promoClock && promoBatch !== 0) ? null : makeCyclorama(world.floor, height, Boolean(promoClock));
+    const debugTools = stacks ? null : makeLatkeDebug(world.bodies, visuals);
+    const floorMesh = stacks ? null : makeCyclorama(world.floor, height);
     const rootGroup = new Group();
     rootGroup.add(group);
     if (floorMesh) rootGroup.add(floorMesh);
     if (debugTools) rootGroup.add(debugTools.group);
     simulation.current = {
       world, rootGroup, group, visuals, debugTools, floorMesh, dragMarker, debug: false,
-      promoTurn: -1,
       drops, stackElapsed: 0, stackStarted: false,
       previous: world.bodies.map(newPose),
       rendered: world.bodies.map(newPose),
@@ -562,16 +557,17 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady, promo
       markerCore.geometry.dispose();
       markerCore.material.dispose();
     };
-  }, [gl, invalidate, map, promoBatch, promoClock, reduced, stacks, stackHeight]);
+  }, [gl, invalidate, map, reduced, stacks, stackHeight]);
 
   useLayoutEffect(() => {
-    if (stacks || promoClock) return;
+    if (stacks) return;
     const canvas = gl.domElement;
     const raycaster = new Raycaster();
     const mouse = new Vector2();
     const plane = new Plane(new Vector3(0, 0, 1));
     const hitPoint = new Vector3();
     let press = null;
+    let cancelDemo;
     function aim(event) {
       const rect = canvas.getBoundingClientRect();
       mouse.set((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2);
@@ -593,7 +589,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady, promo
           body: null, id: event.pointerId, planeZ: 0,
           startX: event.clientX, startY: event.clientY, x: hitPoint.x, y: hitPoint.y,
         };
-        canvas.setPointerCapture(event.pointerId);
+        if (event.pointerId >= 0) canvas.setPointerCapture(event.pointerId);
         return;
       }
       const bodyIndex = visuals.findIndex((visual) => visual.mesh === hit.object);
@@ -617,7 +613,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady, promo
         x: hit.point.x, y: hit.point.y,
         offsetX: hit.point.x - handle.x, offsetY: hit.point.y - handle.y,
       };
-      canvas.setPointerCapture(event.pointerId);
+      if (event.pointerId >= 0) canvas.setPointerCapture(event.pointerId);
     }
     function move(event) {
       if (grab.current) {
@@ -659,7 +655,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady, promo
         press = null;
       }
       if (!grab.current || grab.current.id !== event.pointerId) {
-        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+        if (event.pointerId >= 0 && canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
         return;
       }
       grab.current = null;
@@ -667,16 +663,102 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady, promo
       if (reduced && simulation.current) {
         simulation.current.releasing = true;
       }
-      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      if (event.pointerId >= 0 && canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       delete canvas.dataset.dragging;
       kick();
     }
+    function startDemo(cursor) {
+      const active = simulation.current;
+      if (!cursor || !active || grab.current || press) return;
+      const rect = canvas.getBoundingClientRect();
+      const hintRect = cursor.parentElement.getBoundingClientRect();
+      const meshes = active.visuals.map(({ mesh }) => mesh);
+      const candidates = active.world.bodies.map((body, index) => ({ body, mesh: meshes[index] }))
+        .sort((a, b) => b.body.hub.y - a.body.hub.y);
+      const screen = new Vector3();
+
+      function visibleGrab({ body, mesh }) {
+        for (const edge of [0.68, -0.68, 0.44, -0.44, 0]) {
+          screen.set(body.hub.x + body.rx * edge, body.hub.y, body.hub.z).project(camera);
+          const x = (screen.x + 1) * rect.width / 2;
+          const y = (1 - screen.y) * rect.height / 2;
+          if (x < rect.width * 0.18 || x > rect.width * 0.82 || y < rect.height * 0.44 || y > rect.height * 0.92) continue;
+          aim({ clientX: x + rect.left, clientY: y + rect.top });
+          if (raycaster.intersectObjects(meshes, false)[0]?.object === mesh) return { x, y };
+        }
+        return null;
+      }
+
+      let start;
+      for (const candidate of candidates) {
+        start = visibleGrab(candidate);
+        if (start) break;
+      }
+      if (!start) return;
+
+      const pointerId = -1;
+      const pressTime = 460;
+      const liftTime = 640;
+      const liftDuration = 640;
+      const dragY = Math.min(264, rect.height * 0.34);
+      const startTime = performance.now();
+      let animationFrame;
+      let pressed = false;
+      let released = false;
+      function place(x, y) {
+        cursor.style.left = `${x + rect.left - hintRect.left}px`;
+        cursor.style.top = `${y + rect.top - hintRect.top}px`;
+        return { pointerId, clientX: x + rect.left, clientY: y + rect.top };
+      }
+      function stop() {
+        cancelAnimationFrame(animationFrame);
+        cursor.hidden = true;
+        delete cursor.dataset.state;
+        release({ pointerId, type: 'pointercancel' });
+        cancelDemo = null;
+      }
+      function frame(now) {
+        const elapsed = now - startTime;
+        if (!pressed && elapsed >= pressTime) {
+          grabLatke({ ...place(start.x, start.y), isPrimary: true, button: 0 });
+          if (!press?.body) {
+            stop();
+            return;
+          }
+          pressed = true;
+          cursor.dataset.state = 'pressed';
+        }
+        if (!released && elapsed >= liftTime) {
+          const progress = Math.min(1, (elapsed - liftTime) / liftDuration);
+          // Ease out of the initial grip while keeping upward motion at release.
+          const pull = progress * progress * (1.5 - 0.5 * progress);
+          move(place(start.x, start.y - dragY * pull));
+          if (progress === 1) {
+            release({ pointerId, type: 'pointercancel' });
+            cursor.dataset.state = 'leaving';
+            released = true;
+          }
+        }
+        if (elapsed < liftTime + liftDuration + 280) animationFrame = requestAnimationFrame(frame);
+        else stop();
+      }
+      cursor.hidden = false;
+      cursor.dataset.state = 'arriving';
+      place(start.x, start.y);
+      cancelDemo = stop;
+      animationFrame = requestAnimationFrame(frame);
+      return stop;
+    }
+
+    if (playHint) playHint.current = startDemo;
     canvas.addEventListener('pointerdown', grabLatke);
     canvas.addEventListener('pointermove', move);
     canvas.addEventListener('pointerup', release);
     canvas.addEventListener('pointercancel', release);
     canvas.addEventListener('lostpointercapture', release);
     return () => {
+      cancelDemo?.();
+      if (playHint?.current === startDemo) playHint.current = null;
       const currentId = grab.current?.id ?? press?.id;
       grab.current = null;
       press = null;
@@ -688,7 +770,7 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady, promo
       canvas.removeEventListener('pointercancel', release);
       canvas.removeEventListener('lostpointercapture', release);
     };
-  }, [camera, gl, invalidate, promoClock, reduced, stacks]);
+  }, [camera, gl, invalidate, playHint, reduced, stacks]);
 
   const mount = useRef();
   useFrame((_, delta) => {
@@ -702,36 +784,6 @@ function World({ stacks, reduced, debug, cameraSettings, physics, onReady, promo
     if (rootGroup.parent !== mount.current) {
       mount.current.clear();
       mount.current.add(rootGroup);
-    }
-    if (promoClock) {
-      const localTime = promoClock.current - promoBatch * promoPeriod;
-      const turn = Math.floor(localTime / (2 * promoPeriod));
-      const phase = localTime - turn * 2 * promoPeriod;
-      group.visible = localTime >= 0 && phase < promoPeriod + promoExitDuration;
-      if (!group.visible) return;
-      if (turn !== active.promoTurn) {
-        if (active.promoTurn >= 0) {
-          const fresh = makeWorld(world.height, undefined, seed.current, world.settings, promoBatchSize);
-          Object.assign(world, fresh);
-          world.bodies.forEach((body, index) => {
-            mixPose(previous[index], body, body, 1);
-            visuals[index].sleeping = false;
-            for (const crumb of visuals[index].crumbs) crumb.visible = false;
-          });
-        }
-        active.promoTurn = turn;
-        active.dirty = true;
-        active.debt = 0;
-        group.position.y = 0;
-        for (const visual of visuals) visual.shadow.visible = true;
-      }
-      if (phase >= promoPeriod) {
-        const seconds = phase - promoPeriod;
-        // Release the finished pile as the other slot begins its next rain.
-        group.position.y = -0.45 * seconds - 0.95 * world.settings.gravity * seconds ** 2;
-        for (const visual of visuals) visual.shadow.visible = false;
-        return;
-      }
     }
     if (stacks) {
       if (reduced) return;
@@ -849,19 +901,9 @@ class CanvasBoundary extends Component {
   }
 }
 
-function PromoClock({ time }) {
-  const { invalidate } = useThree();
-  useFrame((_, delta) => {
-    time.current += Math.min(delta, 0.045);
-    invalidate();
-  }, -1);
-  return null;
-}
-
 export function LatkeScene({
-  stacks, reduced, promo = false, softened = false, debug = false, cameraSettings = defaultCamera, physics = defaultPhysics, onReady,
+  stacks, reduced, softened = false, debug = false, cameraSettings = defaultCamera, physics = defaultPhysics, onReady, playHint,
 }) {
-  const promoTime = useRef(0);
   const [dpr, setDpr] = useState(() => {
     const mobile = typeof window !== 'undefined'
       && (window.innerWidth < 760 || window.matchMedia('(pointer: coarse)').matches);
@@ -909,12 +951,8 @@ export function LatkeScene({
             : <HeroKeyLight />}
           <directionalLight position={[5, -3, 5]} color="#fff8ec" intensity={stacks ? 1.12 : 0.92} />
           <Suspense fallback={null}>
-            {promo ? <>
-              <PromoClock time={promoTime} />
-              <World promoClock={promoTime} cameraSettings={cameraSettings} physics={physics} />
-              <World promoClock={promoTime} promoBatch={1} cameraSettings={cameraSettings} physics={physics} />
-            </> : <World stacks={stacks} reduced={reduced} debug={debug} cameraSettings={cameraSettings} physics={physics} onReady={onReady} />}
-            {!stacks && <HeroLens promo={promo} softened={softened} reduced={reduced} debug={debug} settings={cameraSettings} />}
+            <World stacks={stacks} reduced={reduced} debug={debug} cameraSettings={cameraSettings} physics={physics} onReady={onReady} playHint={playHint} />
+            {!stacks && <HeroLens softened={softened} reduced={reduced} debug={debug} settings={cameraSettings} />}
           </Suspense>
         </Canvas>
       </CanvasBoundary>

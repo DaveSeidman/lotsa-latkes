@@ -164,7 +164,7 @@ function heroScale(height) {
   return clamp(Math.sqrt(height / 10) * tallViewport, 0.57, 2.2);
 }
 
-export function makeWorld(height, stacks, seed = 73, settings = defaultPhysics, count = heroLatkeCount) {
+export function makeWorld(height, stacks, seed = 73, settings = defaultPhysics) {
   const random = randomSource(stacks ? 399 : seed);
   const floor = -height / 2 + 0.26;
   const bodies = [];
@@ -184,14 +184,14 @@ export function makeWorld(height, stacks, seed = 73, settings = defaultPhysics, 
   } else {
     // Spread the batch across the width, then shuffle where each drop starts.
     // Each interval contributes once without creating fixed vertical lanes.
-    const spawnPositions = Array.from({ length: count }, (_, i) =>
-      (i + random()) / count * 2 - 1);
+    const spawnPositions = Array.from({ length: heroLatkeCount }, (_, i) =>
+      (i + random()) / heroLatkeCount * 2 - 1);
     for (let i = spawnPositions.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
       [spawnPositions[i], spawnPositions[j]] = [spawnPositions[j], spawnPositions[i]];
     }
     const spacing = 0.185 + height * 0.032;
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < heroLatkeCount; i++) {
       const rx = 1.5 * sizeScale * (0.78 + random() * 0.39);
       const x = spawnPositions[i] * (worldWidth / 2 + wallOverhang - rx);
       const y = height / 2 + rx + 0.08 + (i + random() * 1.75) * spacing;

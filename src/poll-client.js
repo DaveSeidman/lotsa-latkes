@@ -1,7 +1,7 @@
 import { questions } from './poll.mjs';
 
 const endpoint = import.meta.env.VITE_POLL_API_URL;
-const key = 'lotsa-latkes-local-ballot-v3';
+const key = 'lotsa-latkes-local-ballot-v5';
 export const deviceOnly = import.meta.env.MODE === 'pages' && !endpoint;
 let localBallot;
 

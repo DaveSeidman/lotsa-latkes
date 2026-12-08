@@ -4,7 +4,7 @@ Apps Script can serve this small poll within Google's [service quotas](https://d
 
 1. Create a dedicated Google Sheet and copy the spreadsheet ID from its URL.
 2. Create an Apps Script project from the Sheet or at [script.google.com](https://script.google.com/). Paste [Code.gs](Code.gs) into the editor. For a standalone script, add a script property named `BALLOTS_SHEET_ID` with the spreadsheet ID. A script bound to the sheet detects it during setup.
-3. Run `setup` once to authorize spreadsheet access and create the `Ballots v3` tab.
+3. Run `setup` once to authorize spreadsheet access and create the `Ballots v5` tab.
 4. [Deploy it as a web app](https://developers.google.com/apps-script/guides/web). Set **Execute as** to yourself and **Who has access** to **Anyone**. Copy the deployed HTTPS URL ending in `/exec`.
 5. From the project folder, build with the endpoint and publish the new output to GitHub Pages.
 

@@ -31,20 +31,20 @@ async function readBallot(request) {
 function prepareDatabase(database) {
   const fields = questions.map(({ id, options }) =>
     `${id} INTEGER NOT NULL CHECK (${id} BETWEEN 0 AND ${options.length - 1})`).join(',');
-  database.exec(`CREATE TABLE IF NOT EXISTS ballots_v3 (id TEXT PRIMARY KEY, ${fields});`);
+  database.exec(`CREATE TABLE IF NOT EXISTS ballots_v5 (id TEXT PRIMARY KEY, ${fields});`);
 
   const columns = questions.map(({ id }) => id);
   const placeholders = columns.map(() => '?').join(', ');
   const insert = database.prepare(
-    `INSERT INTO ballots_v3 (id, ${columns.join(', ')}) VALUES (?, ${placeholders}) ON CONFLICT(id) DO NOTHING`,
+    `INSERT INTO ballots_v5 (id, ${columns.join(', ')}) VALUES (?, ${placeholders}) ON CONFLICT(id) DO NOTHING`,
   );
   const replace = database.prepare(
-    `UPDATE ballots_v3 SET ${columns.map((column) => `${column} = ?`).join(', ')} WHERE id = ?`,
+    `UPDATE ballots_v5 SET ${columns.map((column) => `${column} = ?`).join(', ')} WHERE id = ?`,
   );
-  const find = database.prepare(`SELECT ${columns.join(', ')} FROM ballots_v3 WHERE id = ?`);
+  const find = database.prepare(`SELECT ${columns.join(', ')} FROM ballots_v5 WHERE id = ?`);
   const totals = questions.flatMap(({ id, options }) => options.map((_, index) =>
     `COALESCE(SUM(CASE WHEN ${id} = ${index} THEN 1 ELSE 0 END), 0) AS ${id}_${index}`));
-  const aggregate = database.prepare(`SELECT COUNT(*) AS total, ${totals.join(', ')} FROM ballots_v3`);
+  const aggregate = database.prepare(`SELECT COUNT(*) AS total, ${totals.join(', ')} FROM ballots_v5`);
 
   function results(id) {
     const answers = id && find.get(id);
